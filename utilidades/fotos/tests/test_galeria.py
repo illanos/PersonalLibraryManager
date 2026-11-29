@@ -1,10 +1,12 @@
 import http.client
 import json
+import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from exportador import clasificacion, galeria
+from exportador import clasificacion, galeria, servidor
 from exportador.catalogo import Catalogo
 from exportador.clasificacion import es_foto_en_movimiento
 from exportador.fotos import OpcionesFotos, procesar_fotos
@@ -214,6 +216,166 @@ class Servidor(CasoConCarpeta):
         self.assertEqual(r.status, 403)
         r, _ = self.pedir("POST", "/api/favoritos", b'{"no": "lista"}', json_)
         self.assertEqual(r.status, 400)
+
+
+class ServidorEnRed(CasoConCarpeta):
+    """Modo red: otros equipos de casa, con clave. Se liga a 127.0.0.1 (sin avisos del
+    cortafuegos) y se cambia la IP del cliente para simular que llegan de otro equipo."""
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        (self.dir / "video.mp4").write_bytes(bytes(range(256)) * 4)
+        (self.dir / "2024").mkdir()
+        (self.dir / "_galeria" / "thumbs").mkdir(parents=True)
+        (self.dir / "_galeria" / "thumbs" / "a.webp").write_bytes(b"RIFF")
+        (self.dir / "_galeria" / "caras.sqlite").write_bytes(b"SQLite")
+        (self.dir / ".exportador").mkdir()
+        (self.dir / ".exportador" / "catalogo.sqlite").write_bytes(b"SQLite")
+        with mock.patch.object(servidor, "DIRECCION_RED", "127.0.0.1"), \
+                mock.patch("builtins.print"):
+            self.servidor = crear_servidor(self.dir, puerto=0, intentos=1, red=True)
+        self.puerto = self.servidor.server_address[1]
+        self.host = f"192.168.1.158:{self.puerto}"
+        self.ip_cliente = "192.168.1.20"
+        real = self.servidor.finish_request
+        self.servidor.finish_request = lambda peticion, _direccion: real(
+            peticion, (self.ip_cliente, 50000))
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.servidor.shutdown()
+        self.servidor.server_close()
+        super().tearDown()
+
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, con_clave=True):
+        base = {"Host": self.host}
+        if con_clave:
+            base["Cookie"] = f"exportador_clave_{self.puerto}={self.servidor.clave}"
+        conexion = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
+        conexion.request(metodo, ruta, body=cuerpo, headers={**base, **(cabeceras or {})})
+        respuesta = conexion.getresponse()
+        datos = respuesta.read()
+        conexion.close()
+        return respuesta, datos
+
+    def test_escucha_solo_en_ipv4(self):
+        self.assertEqual(servidor.DIRECCION_RED, "0.0.0.0")
+        self.assertTrue(self.servidor.red)
+
+    def test_sin_clave_no_entra(self):
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html?clave=otra", con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/video.mp4", con_clave=False,
+                          cabeceras={"Cookie": f"exportador_clave_{self.puerto}=otra"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html?clave=%C3%B1", con_clave=False)
+        self.assertEqual(r.status, 403)              # sin fallar con texto no ASCII
+
+    def test_la_clave_de_la_direccion_queda_en_una_cookie(self):
+        with mock.patch("builtins.print") as imprimir:
+            r, datos = self.pedir("GET", f"/galeria.html?clave={self.servidor.clave}",
+                                  con_clave=False)
+        self.assertEqual((r.status, datos), (200, "<p>galería</p>".encode()))
+        galleta = r.getheader("Set-Cookie")
+        self.assertIn(f"exportador_clave_{self.puerto}={self.servidor.clave}", galleta)
+        self.assertIn("HttpOnly", galleta)
+        self.assertIn("SameSite=Strict", galleta)
+        self.assertEqual(r.getheader("Referrer-Policy"), "same-origin")
+        self.assertIn("192.168.1.20", imprimir.call_args[0][0])
+        r, datos = self.pedir("GET", "/video.mp4", cabeceras={"Range": "bytes=10-19"})
+        self.assertEqual((r.status, datos), (206, bytes(range(10, 20))))
+        r, _ = self.pedir("GET", "/_galeria/thumbs/a.webp")
+        self.assertEqual(r.status, 200)
+
+    def test_solo_desde_la_red_de_casa(self):
+        for ip in ("8.8.8.8", "100.64.0.1", "169.254.1.1"):
+            with self.subTest(ip=ip):
+                self.ip_cliente = ip
+                r, _ = self.pedir("GET", "/galeria.html")
+                self.assertEqual(r.status, 403)
+        self.ip_cliente = "192.168.1.20"
+        for host in ("evil.example", f"evil.example:{self.puerto}", f"8.8.8.8:{self.puerto}", ""):
+            with self.subTest(host=host):     # DNS rebinding: el Host sería un nombre
+                r, _ = self.pedir("GET", "/galeria.html", cabeceras={"Host": host})
+                self.assertEqual(r.status, 403)
+        self.assertTrue(servidor.en_red_de_casa("10.1.2.3"))
+        self.assertTrue(servidor.en_red_de_casa("172.31.0.1"))
+        self.assertFalse(servidor.en_red_de_casa("172.32.0.1"))
+
+    def test_lo_privado_no_se_comparte(self):
+        for ruta in ("/.exportador/clave-red.txt", "/.exportador/catalogo.sqlite",
+                     "/%2Eexportador/clave-red.txt", "/_galeria/caras.sqlite",
+                     "/_galeria/CARAS.SQLITE", "/_galeria/caras.sqlite.",
+                     "/_galeria/caras.sqlite::$DATA", "/_galeria%5Ccaras.sqlite",
+                     "/", "/2024/", "/2024", "/_galeria/", "/limpiar.html",
+                     "/api/limpieza/grupos", "/api/limpieza/papelera"):
+            with self.subTest(ruta=ruta):
+                r, _ = self.pedir("GET", ruta)
+                self.assertEqual(r.status, 403)
+        cuerpo = b'{"confirmar": "VACIAR"}'
+        r, _ = self.pedir("POST", "/api/limpieza/vaciar", cuerpo,
+                          {"Content-Type": "application/json", "Origin": f"http://{self.host}",
+                           "X-Exportador-Token": servidor.TOKEN_LIMPIEZA})
+        self.assertEqual(r.status, 403)
+
+    @unittest.skipUnless(sys.platform == "win32", "nombres cortos 8.3: solo Windows")
+    def test_nombres_cortos_no_destapan_lo_oculto(self):
+        import ctypes
+        largo = str(self.dir / ".exportador")
+        bufer = ctypes.create_unicode_buffer(512)
+        if not ctypes.windll.kernel32.GetShortPathNameW(largo, bufer, 512) \
+                or Path(bufer.value).name == ".exportador":
+            self.skipTest("este disco no crea nombres cortos")
+        r, _ = self.pedir("GET", f"/{Path(bufer.value).name}/catalogo.sqlite")
+        self.assertEqual(r.status, 403)
+
+    def test_favoritos_desde_otro_equipo(self):
+        json_ = {"Content-Type": "application/json", "Origin": f"http://{self.host}"}
+        r, _ = self.pedir("POST", "/api/favoritos", b'["a.jpg"]', json_)
+        self.assertEqual(r.status, 200)
+        r, datos = self.pedir("GET", "/api/favoritos")
+        self.assertEqual(json.loads(datos), ["a.jpg"])
+        r, _ = self.pedir("POST", "/api/favoritos", b'["b.jpg"]',
+                          {**json_, "Origin": "http://evil.example"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("POST", "/api/favoritos", b'["b.jpg"]', json_, con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("POST", f"/api/favoritos?clave={self.servidor.clave}", b'["b.jpg"]',
+                          json_, con_clave=False)
+        self.assertEqual(r.status, 403)            # la clave en la dirección, solo al abrirla
+
+    def test_este_equipo_sigue_como_siempre(self):
+        self.ip_cliente = "127.0.0.1"
+        local = {"Host": f"127.0.0.1:{self.puerto}"}
+        r, _ = self.pedir("GET", "/limpiar.html", cabeceras=local, con_clave=False)
+        self.assertEqual(r.status, 200)
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False)   # Host de la red
+        self.assertEqual(r.status, 403)
+
+    def test_enlaces_con_la_clave(self):
+        with mock.patch.object(servidor, "ips_de_casa", return_value=["192.168.1.158"]):
+            self.assertEqual(servidor.enlaces_red(self.servidor),
+                             [f"http://192.168.1.158:{self.puerto}/galeria.html"
+                              f"?clave={self.servidor.clave}"])
+        self.assertTrue(all(servidor.en_red_de_casa(ip) for ip in servidor.ips_de_casa()))
+
+
+class ClaveRed(CasoConCarpeta):
+    def test_se_guarda_y_se_puede_cambiar(self):
+        clave = servidor.clave_red(self.dir)
+        self.assertGreaterEqual(len(clave), 16)
+        self.assertEqual(servidor.clave_red(self.dir), clave)
+        ruta = self.dir / ".exportador" / "clave-red.txt"
+        self.assertEqual(ruta.read_text(encoding="utf-8").strip(), clave)
+        nueva = servidor.clave_red(self.dir, nueva=True)
+        self.assertNotEqual(nueva, clave)
+        self.assertEqual(servidor.clave_red(self.dir), nueva)
+        ruta.write_text("corta", encoding="utf-8")       # estropeada: se rehace
+        self.assertNotIn(servidor.clave_red(self.dir), ("corta", nueva))
+        self.assertFalse(ruta.with_name(ruta.name + ".part").exists())
 
 
 if __name__ == "__main__":

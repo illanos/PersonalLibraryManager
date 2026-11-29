@@ -147,6 +147,10 @@ por qué gana una y qué metadatos gana.
   foto una vez); `personas.json` (nombres puestos a los grupos de caras).
 - Se sirve en `http://127.0.0.1:<puerto>/galeria.html` (8080 o el siguiente libre), solo
   accesible desde el propio equipo. Cada foto tiene enlace propio (`galeria.html#ruta`).
+- Con `--servir --red` (o *Ver en otros equipos* en el panel) también desde otros equipos de
+  casa: `http://<IP de la red>:<puerto>/galeria.html?clave=…`. Solo IP privadas, con la clave
+  de `.exportador/clave-red.txt` (`--nueva-clave` la cambia). Desde fuera no hay *Limpiar
+  repetidas* ni se leen `.exportador` ni `caras.sqlite`.
 
 ## 8. Carpeta de datos del programa
 

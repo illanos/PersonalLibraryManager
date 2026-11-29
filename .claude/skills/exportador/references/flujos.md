@@ -211,7 +211,9 @@ solo si el usuario va a borrar el origen (p. ej. vaciar la tarjeta) y quiere los
 las opciones (sale del mismo `argparse`), comprobación en vivo de carpetas, botones
 **Simular** e **Importar**/**Fusionar**, progreso en directo, registro descargable,
 *Detener* (como Ctrl+C) y el comando equivalente para copiar. En el panel la galería sale
-con caras y lugares activados por defecto. Una ejecución a la vez.
+con caras y lugares activados por defecto. Una ejecución a la vez. *Ver en otros equipos*
+(junto a *Abrir galería*) la comparte en la red de casa y muestra la dirección con la clave,
+hasta *Dejar de compartir* o cerrar el panel.
 
 ## 13. Responder «¿por qué…?»
 

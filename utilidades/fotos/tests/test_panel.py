@@ -368,6 +368,36 @@ class Http(CasoConCarpeta):
         self.assertEqual(estado, 400)
         self.assertIn("galería", json.loads(cuerpo)["error"])
 
+    def test_compartir_la_galeria_en_casa(self):
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        clave = str(self.dir.resolve())
+        try:
+            with mock.patch("exportador.servidor.DIRECCION_RED", "127.0.0.1"), \
+                    mock.patch("builtins.print"):
+                estado, cuerpo = self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                r = json.loads(cuerpo)
+                self.assertEqual((estado, r["red"], r["clave"]), (200, [], None))
+                self.assertFalse(self.panel.galerias[clave].red)
+                estado, cuerpo = self.pedir("POST", "/api/galeria",
+                                            {"carpeta": str(self.dir), "red": True})
+                self.assertEqual(estado, 200)
+                self.assertTrue(json.loads(cuerpo)["clave"])
+                compartida = self.panel.galerias[clave]
+                self.assertTrue(compartida.red)
+                # Abrirla otra vez sin decir nada no deja de compartirla
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                self.assertIs(self.panel.galerias[clave], compartida)
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir), "red": False})
+                self.assertFalse(self.panel.galerias[clave].red)
+        finally:
+            self.panel.cerrar()
+
+    def test_el_modo_red_no_sale_en_el_formulario(self):
+        estado, cuerpo = self.pedir("GET", "/api/esquema")   # tiene su propio botón
+        self.assertEqual(estado, 200)
+        self.assertNotIn('"red"', cuerpo.decode())
+        self.assertNotIn('"nueva_clave"', cuerpo.decode())
+
 
 if __name__ == "__main__":
     unittest.main()

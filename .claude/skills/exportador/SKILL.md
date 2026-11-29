@@ -75,6 +75,7 @@ los scripts de esta skill) tampoco la necesitan.
 | Importar la descarga de Google Fotos (carpeta `Google Fotos` del Takeout) | `google <carpeta> --destino <biblioteca aparte>` y luego `fusionar` con la principal |
 | Añadir otra colección o biblioteca a la suya sin repetir nada | `fusionar <colección> --destino <biblioteca>` |
 | Ver y explorar la biblioteca (buscar, favoritos, caras, lugares) | `galeria <biblioteca> --servir` |
+| Verla desde el móvil u otro ordenador de casa (solo red local) | `galeria <biblioteca> --servir --red`, o *Ver en otros equipos* en el panel |
 | Quitar copias repetidas (sobre todo WhatsApp) | `galeria <biblioteca> --servir` → botón *Limpiar repetidas* |
 | Separar WhatsApp o arreglar nombres sin hora en una biblioteca antigua | `reorganizar <biblioteca> --whatsapp --fechas-aproximadas` |
 | Configurar y lanzar todo desde el navegador | `panel` |

@@ -213,6 +213,13 @@
   .historial small { color: var(--tenue); grid-column: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .historial button { grid-row: 1 / span 2; grid-column: 3; }
 
+  .compartida { grid-column: 1 / -1; border-radius: var(--radio); padding: 12px 16px; display: flex; flex-wrap: wrap;
+                gap: 10px 14px; align-items: center; background: rgba(108,182,255,.08); border: 1px solid rgba(108,182,255,.35); }
+  .compartida .texto { flex: 1 1 260px; display: grid; gap: 2px; min-width: 0; }
+  .compartida strong { color: var(--info); }
+  .enlaces-red { display: grid; gap: 2px; flex: 1 1 320px; min-width: 0; word-break: break-all; }
+  .enlaces-red a { color: var(--texto); }
+
   .notificacion { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2);
                   border: 1px solid var(--borde); border-radius: 10px; padding: 10px 16px; box-shadow: 0 8px 30px rgba(0,0,0,.5);
                   z-index: 50; max-width: calc(100vw - 32px); }
@@ -227,6 +234,16 @@
 </header>
 
 <main>
+  <section class="compartida" id="compartida" role="status" hidden>
+    <div class="texto">
+      <strong>La galería se ve en otros equipos de casa</strong>
+      <span class="ayuda">Solo en tu red local, nunca desde internet, y solo con esta dirección (lleva la clave).
+        Si no carga en el otro equipo, permite Python en el Firewall de Windows solo para redes privadas.</span>
+    </div>
+    <div class="enlaces-red mono" id="enlaces-red"></div>
+    <button type="button" class="boton" id="b-copiar-red">Copiar</button>
+    <button type="button" class="boton" id="b-dejar-compartir">Dejar de compartir</button>
+  </section>
   <div class="columna">
     <section class="tarjeta" aria-labelledby="t-form">
       <h2 id="t-form">¿Qué quieres hacer?</h2>
@@ -287,6 +304,8 @@
           <span id="t-ejecutar">Importar</span>
         </button>
         <button type="button" class="boton" id="b-ver-galeria" hidden>Abrir galería</button>
+        <button type="button" class="boton" id="b-compartir-galeria" hidden
+                title="Para abrirla desde el móvil u otro ordenador de casa">Ver en otros equipos</button>
         <button type="button" class="enlace" id="restablecer">Valores por defecto</button>
       </div>
     </section>
@@ -707,6 +726,7 @@ async function comprobar() {
 function actualizarBotones() {
   const valido = ultimaComprobacion && !ultimaComprobacion.error;
   $("#b-ver-galeria").hidden = !(valido && comando === "galeria" && ultimaComprobacion.galeria_existe);
+  $("#b-compartir-galeria").hidden = $("#b-ver-galeria").hidden;
   $("#b-ejecutar").disabled = ocupado || !valido;
   $("#b-simular").disabled = ocupado || !valido;
   $("#b-ejecutar").title = ocupado ? "Hay una ejecución en marcha" : "";
@@ -922,7 +942,9 @@ function pintarAccionesFinales(t, enMarcha) {
     botones.push(crear("button", { type: "button", class: "boton primario", onclick: () => repetir(t, false) },
       crear("span", {}, `${BOTON[t.comando] || "Ejecutar"} de verdad`)));
   if (t.galeria_existe && !(t.simular && t.comando !== "galeria"))
-    botones.push(crear("button", { type: "button", class: "boton", onclick: () => abrirGaleria(t.carpeta) }, icono("galeria"), "Abrir la galería"));
+    botones.push(crear("button", { type: "button", class: "boton", onclick: () => abrirGaleria(t.carpeta) }, icono("galeria"), "Abrir la galería"),
+      crear("button", { type: "button", class: "boton", title: "Para abrirla desde el móvil u otro ordenador de casa",
+        onclick: () => compartirGaleria(t.carpeta, true) }, "Ver en otros equipos"));
   botones.push(crear("button", { type: "button", class: "boton", onclick: () => abrirCarpeta(t.carpeta) },
     crear("span", {}, "Abrir la carpeta")));
   const informe = (t.fases.find((f) => f.fase === "fusionar" && f.resumen && f.resumen.informe) || {}).resumen;
@@ -953,6 +975,26 @@ async function abrirGaleria(carpeta) {
     const r = await api("/api/galeria", { carpeta });
     if (ventana) ventana.location = r.url; else window.location = r.url;
   } catch (e) { if (ventana) ventana.close(); notificar(e.message, true); }
+}
+
+// La galería que se ve en otros equipos de casa (solo una a la vez en el aviso)
+let compartida = null;
+async function compartirGaleria(carpeta, compartir) {
+  try {
+    const r = await api("/api/galeria", { carpeta, red: compartir });
+    pintarCompartida(compartir ? carpeta : null, r);
+    if (!compartir) notificar("La galería ya solo se ve desde este equipo.");
+  } catch (e) { notificar(e.message, true); }
+}
+
+function pintarCompartida(carpeta, r) {
+  compartida = carpeta && { carpeta, enlaces: r.red };
+  $("#compartida").hidden = !carpeta;
+  if (!carpeta) return;
+  $("#b-copiar-red").hidden = !r.red.length;
+  $("#enlaces-red").replaceChildren(...(r.red.length
+    ? r.red.map((u) => crear("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, u))
+    : [crear("span", {}, `No encuentro la IP de este equipo en la red de casa (mírala con ipconfig). Añade ?clave=${r.clave} a la dirección.`)]));
 }
 
 async function abrirCarpeta(carpeta) {
@@ -1010,6 +1052,12 @@ async function iniciar() {
   $("#b-ejecutar").addEventListener("click", () => lanzar(false));
   $("#b-simular").addEventListener("click", () => lanzar(true));
   $("#b-ver-galeria").addEventListener("click", () => abrirGaleria(ultimaComprobacion.carpeta));
+  $("#b-compartir-galeria").addEventListener("click", () => compartirGaleria(ultimaComprobacion.carpeta, true));
+  $("#b-dejar-compartir").addEventListener("click", () => compartida && compartirGaleria(compartida.carpeta, false));
+  $("#b-copiar-red").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(compartida.enlaces.join("\n")); notificar("Dirección copiada."); }
+    catch { notificar("No se pudo copiar: selecciónala y cópiala a mano.", true); }
+  });
   $("#b-detener").addEventListener("click", async () => {
     if (!confirm("¿Detener la ejecución? Lo ya terminado queda registrado y lo que esté a medias se descarta.")) return;
     try { await api("/api/detener", {}); consultar(true); } catch (e) { notificar(e.message, true); }

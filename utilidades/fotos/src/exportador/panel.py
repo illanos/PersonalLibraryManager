@@ -34,7 +34,7 @@ from .descargas import CARPETA_DATOS
 from .cli import (COMANDOS_IMPORTACION, _calidad, _positivo, _umbral_fusion,
                   comprobar_argumentos, construir_parser, destino_de)
 from .media_utils import MARCA_PROGRESO, VARIABLE_PROGRESO
-from .servidor import SoloLocal, crear_servidor, ligar_local
+from .servidor import SoloLocal, crear_servidor, enlaces_red, ligar_local
 
 CARPETA_PAQUETE = Path(__file__).resolve().parent
 # Carpeta que contiene el paquete (src/ o site-packages): las ejecuciones se lanzan desde
@@ -46,8 +46,8 @@ PREFERENCIAS = CARPETA_DATOS / "panel.json"
 
 COMANDOS_PANEL = ("todo", "fotos", "videos", "audio", "galeria", "reorganizar", "fusionar")
 # El panel ya abre la galería por su cuenta (un servidor que no termina nunca no
-# cabe en una ejecución con principio y fin)
-NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador"}
+# cabe en una ejecución con principio y fin), también para otros equipos de casa
+NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador", "red", "nueva_clave"}
 RANGOS = {_positivo: (0, None), _calidad: (1, 100), _umbral_fusion: (0, 12)}
 # Qué pedir cuando falta una carpeta obligatoria («Elige …»)
 CARPETAS_OBLIGATORIAS = {"origen": "la carpeta de origen",
@@ -575,17 +575,27 @@ class Panel:
 
     # --- utilidades del escritorio ---
 
-    def abrir_galeria(self, carpeta: str) -> str:
+    def abrir_galeria(self, carpeta: str, red: bool = None) -> dict:
+        """Levanta (o reutiliza) el servidor de la galería de `carpeta`.
+
+        `red=True` la comparte con los demás equipos de casa, `red=False` deja de
+        compartirla y `None` la deja como esté. Devuelve {"url", "red": [enlaces]}.
+        """
         carpeta = Path(carpeta).resolve()
         if not (carpeta / "galeria.html").is_file():
             raise ErrorPanel("Esa carpeta aún no tiene galería: genérala primero.")
         with self.lock:
             servidor = self.galerias.get(str(carpeta))
+            if servidor is not None and red is not None and servidor.red != red:
+                servidor.shutdown()
+                servidor.server_close()
+                servidor = None
             if servidor is None:
-                servidor = crear_servidor(carpeta, 8080)
+                servidor = crear_servidor(carpeta, 8080, red=bool(red))
                 threading.Thread(target=servidor.serve_forever, daemon=True).start()
                 self.galerias[str(carpeta)] = servidor
-        return f"http://127.0.0.1:{servidor.server_address[1]}/galeria.html"
+        return {"url": f"http://127.0.0.1:{servidor.server_address[1]}/galeria.html",
+                "red": enlaces_red(servidor), "clave": servidor.clave}
 
     def elegir_carpeta(self, inicial: str = "", titulo: str = "Elige una carpeta") -> str:
         """Diálogo nativo de Windows/macOS/Linux para elegir carpeta ("" si se cancela)."""
@@ -746,7 +756,9 @@ class ManejadorPanel(SoloLocal, BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, {"ok": self.panel.detener()})
 
     def _galeria(self, datos):
-        self._json(HTTPStatus.OK, {"url": self.panel.abrir_galeria(str(datos.get("carpeta", "")))})
+        red = datos.get("red")
+        self._json(HTTPStatus.OK, self.panel.abrir_galeria(
+            str(datos.get("carpeta", "")), red if isinstance(red, bool) else None))
 
     def _elegir_carpeta(self, datos):
         ruta = self.panel.elegir_carpeta(str(datos.get("inicial") or ""),

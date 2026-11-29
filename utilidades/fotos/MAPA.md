@@ -248,10 +248,15 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 
 ### `servidor.py`
 
+- `en_red_de_casa()` — True si `direccion` es una IPv4 privada (10/8, 172.16/12 o 192.168/16)
+- `ips_de_casa()` — Las IP de este equipo en la red de casa, para los enlaces que se muestran
+- `clave_red()` — La clave para entrar a la galería de `carpeta` desde otros equipos
+- `enlaces_red()` — Direcciones, con la clave, para abrir la galería desde otros equipos de casa
 - `class SoloLocal` — Comprobaciones comunes a los servidores locales (galería y panel)
 - `class ManejadorGaleria`
 - `class ServidorLocal`
-- `ligar_local()` — Servidor ligado a 127.0.0.1 en el primer puerto libre desde `puerto`
+  - `.anotar_equipo`
+- `ligar_local()` — Servidor ligado a `direccion` (127.0.0.1) en el primer puerto libre desde `puerto`
 - `crear_servidor()` — Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`
 - `servir()`
 
