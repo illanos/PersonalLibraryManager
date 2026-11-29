@@ -1,10 +1,14 @@
 import http.client
 import json
+import socket
+import ssl
+import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from exportador import clasificacion, galeria
+from exportador import certificados, clasificacion, galeria, servidor
 from exportador.catalogo import Catalogo
 from exportador.clasificacion import es_foto_en_movimiento
 from exportador.fotos import OpcionesFotos, procesar_fotos
@@ -214,6 +218,385 @@ class Servidor(CasoConCarpeta):
         self.assertEqual(r.status, 403)
         r, _ = self.pedir("POST", "/api/favoritos", b'{"no": "lista"}', json_)
         self.assertEqual(r.status, 400)
+
+
+class ServidorEnRed(CasoConCarpeta):
+    """Modo red: otros equipos de casa, con clave. Se liga a 127.0.0.1 (sin avisos del
+    cortafuegos) y se cambia la IP del cliente para simular que llegan de otro equipo."""
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        (self.dir / "video.mp4").write_bytes(bytes(range(256)) * 4)
+        (self.dir / "2024").mkdir()
+        (self.dir / "_galeria" / "thumbs").mkdir(parents=True)
+        (self.dir / "_galeria" / "thumbs" / "a.webp").write_bytes(b"RIFF")
+        (self.dir / "_galeria" / "caras.sqlite").write_bytes(b"SQLite")
+        (self.dir / ".exportador").mkdir()
+        (self.dir / ".exportador" / "catalogo.sqlite").write_bytes(b"SQLite")
+        with mock.patch.object(servidor, "DIRECCION_RED", "127.0.0.1"), \
+                mock.patch("builtins.print"):
+            self.servidor = crear_servidor(self.dir, puerto=0, intentos=1, red=True)
+        self.puerto = self.servidor.server_address[1]
+        self.host = f"192.168.1.158:{self.puerto}"
+        self.ip_cliente = "192.168.1.20"
+        real = self.servidor.finish_request
+        self.servidor.finish_request = lambda peticion, _direccion: real(
+            peticion, (self.ip_cliente, 50000))
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.servidor.shutdown()
+        self.servidor.server_close()
+        super().tearDown()
+
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, con_clave=True):
+        base = {"Host": self.host}
+        if con_clave:
+            base["Cookie"] = f"exportador_clave_{self.puerto}={self.servidor.clave}"
+        conexion = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
+        conexion.request(metodo, ruta, body=cuerpo, headers={**base, **(cabeceras or {})})
+        respuesta = conexion.getresponse()
+        datos = respuesta.read()
+        conexion.close()
+        return respuesta, datos
+
+    def test_escucha_solo_en_ipv4(self):
+        self.assertEqual(servidor.DIRECCION_RED, "0.0.0.0")
+        self.assertTrue(self.servidor.red)
+
+    def test_sin_clave_no_entra(self):
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html?clave=otra", con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/video.mp4", con_clave=False,
+                          cabeceras={"Cookie": f"exportador_clave_{self.puerto}=otra"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html?clave=%C3%B1", con_clave=False)
+        self.assertEqual(r.status, 403)              # sin fallar con texto no ASCII
+
+    def test_la_clave_de_la_direccion_queda_en_una_cookie(self):
+        with mock.patch("builtins.print") as imprimir:
+            r, datos = self.pedir("GET", f"/galeria.html?clave={self.servidor.clave}",
+                                  con_clave=False)
+        self.assertEqual((r.status, datos), (200, "<p>galería</p>".encode()))
+        galleta = r.getheader("Set-Cookie")
+        self.assertIn(f"exportador_clave_{self.puerto}={self.servidor.clave}", galleta)
+        self.assertIn("HttpOnly", galleta)
+        self.assertIn("SameSite=Strict", galleta)
+        self.assertEqual(r.getheader("Referrer-Policy"), "same-origin")
+        self.assertIn("192.168.1.20", imprimir.call_args[0][0])
+        r, datos = self.pedir("GET", "/video.mp4", cabeceras={"Range": "bytes=10-19"})
+        self.assertEqual((r.status, datos), (206, bytes(range(10, 20))))
+        r, _ = self.pedir("GET", "/_galeria/thumbs/a.webp")
+        self.assertEqual(r.status, 200)
+
+    def test_solo_desde_la_red_de_casa(self):
+        for ip in ("8.8.8.8", "100.64.0.1", "169.254.1.1"):
+            with self.subTest(ip=ip):
+                self.ip_cliente = ip
+                r, _ = self.pedir("GET", "/galeria.html")
+                self.assertEqual(r.status, 403)
+        self.ip_cliente = "192.168.1.20"
+        for host in ("evil.example", f"evil.example:{self.puerto}", f"8.8.8.8:{self.puerto}", ""):
+            with self.subTest(host=host):     # DNS rebinding: el Host sería un nombre
+                r, _ = self.pedir("GET", "/galeria.html", cabeceras={"Host": host})
+                self.assertEqual(r.status, 403)
+        self.assertTrue(servidor.en_red_de_casa("10.1.2.3"))
+        self.assertTrue(servidor.en_red_de_casa("172.31.0.1"))
+        self.assertFalse(servidor.en_red_de_casa("172.32.0.1"))
+
+    def test_lo_privado_no_se_comparte(self):
+        for ruta in ("/.exportador/clave-red.txt", "/.exportador/catalogo.sqlite",
+                     "/%2Eexportador/clave-red.txt", "/_galeria/caras.sqlite",
+                     "/_galeria/CARAS.SQLITE", "/_galeria/caras.sqlite.",
+                     "/_galeria/caras.sqlite::$DATA", "/_galeria%5Ccaras.sqlite",
+                     "/", "/2024/", "/2024", "/_galeria/", "/limpiar.html",
+                     "/api/limpieza/grupos", "/api/limpieza/papelera"):
+            with self.subTest(ruta=ruta):
+                r, _ = self.pedir("GET", ruta)
+                self.assertEqual(r.status, 403)
+        cuerpo = b'{"confirmar": "VACIAR"}'
+        r, _ = self.pedir("POST", "/api/limpieza/vaciar", cuerpo,
+                          {"Content-Type": "application/json", "Origin": f"http://{self.host}",
+                           "X-Exportador-Token": servidor.TOKEN_LIMPIEZA})
+        self.assertEqual(r.status, 403)
+
+    @unittest.skipUnless(sys.platform == "win32", "nombres cortos 8.3: solo Windows")
+    def test_nombres_cortos_no_destapan_lo_oculto(self):
+        import ctypes
+        largo = str(self.dir / ".exportador")
+        bufer = ctypes.create_unicode_buffer(512)
+        if not ctypes.windll.kernel32.GetShortPathNameW(largo, bufer, 512) \
+                or Path(bufer.value).name == ".exportador":
+            self.skipTest("este disco no crea nombres cortos")
+        r, _ = self.pedir("GET", f"/{Path(bufer.value).name}/catalogo.sqlite")
+        self.assertEqual(r.status, 403)
+
+    def test_favoritos_desde_otro_equipo(self):
+        json_ = {"Content-Type": "application/json", "Origin": f"http://{self.host}"}
+        r, _ = self.pedir("POST", "/api/favoritos", b'["a.jpg"]', json_)
+        self.assertEqual(r.status, 200)
+        r, datos = self.pedir("GET", "/api/favoritos")
+        self.assertEqual(json.loads(datos), ["a.jpg"])
+        r, _ = self.pedir("POST", "/api/favoritos", b'["b.jpg"]',
+                          {**json_, "Origin": "http://evil.example"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("POST", "/api/favoritos", b'["b.jpg"]', json_, con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("POST", f"/api/favoritos?clave={self.servidor.clave}", b'["b.jpg"]',
+                          json_, con_clave=False)
+        self.assertEqual(r.status, 403)            # la clave en la dirección, solo al abrirla
+
+    def test_este_equipo_sigue_como_siempre(self):
+        self.ip_cliente = "127.0.0.1"
+        local = {"Host": f"127.0.0.1:{self.puerto}"}
+        r, _ = self.pedir("GET", "/limpiar.html", cabeceras=local, con_clave=False)
+        self.assertEqual(r.status, 200)
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False)   # Host de la red
+        self.assertEqual(r.status, 403)
+
+    def test_enlaces_con_la_clave(self):
+        with mock.patch.object(servidor, "ips_de_casa", return_value=["192.168.1.158"]):
+            self.assertEqual(servidor.enlaces_red(self.servidor),
+                             [f"http://192.168.1.158:{self.puerto}/galeria.html"
+                              f"?clave={self.servidor.clave}"])
+        self.assertTrue(all(servidor.en_red_de_casa(ip) for ip in servidor.ips_de_casa()))
+
+
+TIENE_CRYPTOGRAPHY = certificados.disponible()
+
+
+def saludo_tls(contexto_servidor, cafile, nombre):
+    """Saludo TLS entre un servidor y un cliente que solo confía en `cafile`.
+    Devuelve None si el cliente acepta el certificado, o su error si no."""
+    lado_servidor, lado_cliente = socket.socketpair()
+
+    def servidor_():
+        try:
+            with contexto_servidor.wrap_socket(lado_servidor, server_side=True):
+                pass
+        except OSError:
+            pass
+    hilo = threading.Thread(target=servidor_, daemon=True)
+    hilo.start()
+    cliente = ssl.create_default_context(cafile=str(cafile))
+    try:
+        with cliente.wrap_socket(lado_cliente, server_hostname=nombre):
+            return None
+    except ssl.SSLCertVerificationError as exc:
+        return exc
+    finally:
+        hilo.join(5)
+        lado_servidor.close()
+
+
+class Huella(unittest.TestCase):
+    def test_como_la_ensenan_los_moviles(self):
+        h = certificados.huella(b"x")
+        self.assertTrue(h.startswith("2D:71:16:42"))
+        self.assertEqual(len(h.split(":")), 32)
+
+
+@unittest.skipUnless(TIENE_CRYPTOGRAPHY, "requiere cryptography")
+class CertificadosDeCasa(CasoConCarpeta):
+    def test_ca_restringida_a_ip_privadas(self):
+        from cryptography import x509
+        ca, _ = certificados.asegurar_ca(self.dir)
+        restricciones = ca.extensions.get_extension_for_class(x509.NameConstraints)
+        self.assertTrue(restricciones.critical)
+        self.assertEqual({str(n.value) for n in restricciones.value.permitted_subtrees},
+                         {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+                          "invalid"})
+        basicas = ca.extensions.get_extension_for_class(x509.BasicConstraints)
+        self.assertEqual((basicas.critical, basicas.value.ca, basicas.value.path_length),
+                         (True, True, 0))
+        self.assertEqual(certificados.asegurar_ca(self.dir)[0], ca)     # se reutiliza
+        self.assertFalse(list(self.dir.glob("*.part")))
+
+    def test_certificado_del_servidor(self):
+        from cryptography import x509
+        crt, _ = certificados.asegurar_certificado_servidor(["192.168.1.140", "8.8.8.8"],
+                                                            self.dir)
+        cert = x509.load_pem_x509_certificate(crt.read_bytes())
+        nombres = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertEqual({str(ip) for ip in nombres.get_values_for_type(x509.IPAddress)},
+                         {"127.0.0.1", "192.168.1.140"})              # la pública, fuera
+        ca, _ = certificados.asegurar_ca(self.dir)
+        cert.verify_directly_issued_by(ca)
+        antes = crt.read_bytes()
+        certificados.asegurar_certificado_servidor(["192.168.1.140"], self.dir)
+        self.assertEqual(crt.read_bytes(), antes)                       # mismas IP: el mismo
+        certificados.asegurar_certificado_servidor(["192.168.1.141"], self.dir)
+        self.assertNotEqual(crt.read_bytes(), antes)                    # otra IP: uno nuevo…
+        self.assertEqual(certificados.asegurar_ca(self.dir)[0], ca)     # …con la misma CA
+
+    def test_un_cliente_que_confia_en_la_ca_acepta_la_galeria(self):
+        contexto = certificados.contexto_tls(["192.168.1.140"], self.dir)
+        self.assertIsNone(saludo_tls(contexto, self.dir / "ca.crt", "127.0.0.1"))
+        self.assertIsNotNone(saludo_tls(contexto, self.dir / "ca.crt", "192.168.1.99"))
+
+    def test_la_ca_no_vale_para_webs_de_internet(self):
+        """Aunque alguien robara la clave de la CA, lo que firmara para un dominio o una IP
+        pública no lo aceptaría un equipo que confía en ella (restricciones de nombre)."""
+        import datetime
+        import ipaddress
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+        ca, clave_ca = certificados.asegurar_ca(self.dir)
+        for nombre, san in (("banco.example", x509.DNSName("banco.example")),
+                            ("8.8.8.8", x509.IPAddress(ipaddress.ip_address("8.8.8.8")))):
+            with self.subTest(nombre=nombre):
+                clave = ec.generate_private_key(ec.SECP256R1())
+                ahora = datetime.datetime.now(datetime.timezone.utc)
+                falso = (x509.CertificateBuilder()
+                         .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "x")]))
+                         .issuer_name(ca.subject).public_key(clave.public_key())
+                         .serial_number(x509.random_serial_number())
+                         .not_valid_before(ahora - datetime.timedelta(hours=1))
+                         .not_valid_after(ahora + datetime.timedelta(days=30))
+                         .add_extension(x509.SubjectAlternativeName([san]), critical=False)
+                         .add_extension(x509.BasicConstraints(ca=False, path_length=None),
+                                        critical=True)
+                         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                                        critical=False)
+                         .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                             ca.public_key()), critical=False)
+                         .sign(clave_ca, hashes.SHA256()))
+                certificados._escribir(self.dir / "falso.crt", certificados._pem_certificado(falso))
+                certificados._escribir(self.dir / "falso.key", certificados._pem_clave(clave))
+                contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                contexto.load_cert_chain(self.dir / "falso.crt", self.dir / "falso.key")
+                error = saludo_tls(contexto, self.dir / "ca.crt", nombre)
+                self.assertIsNotNone(error)
+                self.assertIn("subtree", str(error).lower())
+
+
+class ServidorConHttps(CasoConCarpeta):
+    """`--red --https`: HTTP y HTTPS por el mismo puerto; a los demás equipos, a https://."""
+
+    def setUp(self):
+        super().setUp()
+        if not TIENE_CRYPTOGRAPHY:
+            self.skipTest("requiere cryptography")
+        (self.dir / "bib").mkdir()
+        self.bib = self.dir / "bib"
+        (self.bib / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        parches = (mock.patch.object(servidor, "DIRECCION_RED", "127.0.0.1"),
+                   mock.patch.object(certificados, "CARPETA_HTTPS", self.dir / "https"),
+                   mock.patch.object(servidor, "ips_de_casa", return_value=["192.168.1.158"]),
+                   mock.patch("builtins.print"))
+        for parche in parches:
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.servidor = crear_servidor(self.bib, puerto=0, intentos=1, red=True, https=True)
+        self.puerto = self.servidor.server_address[1]
+        self.host = f"192.168.1.158:{self.puerto}"
+        self.ip_cliente = "192.168.1.20"
+        real = self.servidor.finish_request
+        self.servidor.finish_request = lambda peticion, _direccion: real(
+            peticion, (self.ip_cliente, 50000))
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+        self.addCleanup(self.servidor.server_close)
+        self.addCleanup(self.servidor.shutdown)
+
+    def pedir(self, metodo, ruta, cifrada=True, cabeceras=None, con_clave=True, cuerpo=None):
+        base = {"Host": self.host}
+        if con_clave:
+            base["Cookie"] = f"exportador_clave_{self.puerto}={self.servidor.clave}"
+        if cifrada:
+            contexto = ssl.create_default_context(cafile=str(self.dir / "https" / "ca.crt"))
+            conexion = http.client.HTTPSConnection("127.0.0.1", self.puerto, timeout=5,
+                                                   context=contexto)
+        else:
+            conexion = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=5)
+        conexion.request(metodo, ruta, body=cuerpo, headers={**base, **(cabeceras or {})})
+        respuesta = conexion.getresponse()
+        datos = respuesta.read()
+        conexion.close()
+        return respuesta, datos
+
+    def test_sin_cifrar_se_manda_a_https(self):
+        ruta = f"/galeria.html?clave={self.servidor.clave}"
+        r, _ = self.pedir("GET", ruta, cifrada=False, con_clave=False)
+        self.assertEqual(r.status, 302)
+        self.assertEqual(r.getheader("Location"), f"https://{self.host}{ruta}")
+        r, _ = self.pedir("POST", "/api/favoritos", cifrada=False, cuerpo=b"[]",
+                          cabeceras={"Content-Type": "application/json"})
+        self.assertEqual(r.status, 403)
+        self.ip_cliente = "8.8.8.8"                    # de fuera: ni siquiera la redirección
+        r, _ = self.pedir("GET", ruta, cifrada=False, con_clave=False)
+        self.assertEqual(r.status, 403)
+
+    def test_cifrada_con_cookie_segura(self):
+        r, datos = self.pedir("GET", f"/galeria.html?clave={self.servidor.clave}",
+                              con_clave=False)
+        self.assertEqual((r.status, datos), (200, "<p>galería</p>".encode()))
+        self.assertIn("Secure", r.getheader("Set-Cookie"))
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False)
+        self.assertEqual(r.status, 403)                 # cifrada, pero sin clave
+
+    def test_pagina_del_certificado_sin_cifrar(self):
+        r, datos = self.pedir("GET", f"/certificado.html?clave={self.servidor.clave}",
+                              cifrada=False, con_clave=False)
+        self.assertEqual(r.status, 200)
+        self.assertIn(certificados.huella(self.servidor.ca_der).encode(), datos)
+        self.assertNotIn(b"{{HUELLA}}", datos)
+        r, datos = self.pedir("GET", "/exportador-ca.crt", cifrada=False)
+        self.assertEqual((r.status, r.getheader("Content-Type")),
+                         (200, "application/x-x509-ca-cert"))
+        self.assertEqual(datos, self.servidor.ca_der)
+        r, _ = self.pedir("GET", "/certificado.html", cifrada=False, con_clave=False)
+        self.assertEqual(r.status, 403)
+
+    def test_este_equipo_sigue_sin_cifrar(self):
+        self.ip_cliente = "127.0.0.1"
+        r, _ = self.pedir("GET", "/galeria.html", cifrada=False, con_clave=False,
+                          cabeceras={"Host": f"127.0.0.1:{self.puerto}"})
+        self.assertEqual(r.status, 200)
+
+    def test_una_conexion_callada_no_frena_a_las_demas(self):
+        callada = socket.create_connection(("127.0.0.1", self.puerto))
+        self.addCleanup(callada.close)
+        r, _ = self.pedir("GET", "/galeria.html")
+        self.assertEqual(r.status, 200)
+
+    def test_enlaces(self):
+        base = f"192.168.1.158:{self.puerto}"
+        self.assertEqual(servidor.enlaces_red(self.servidor),
+                         [f"https://{base}/galeria.html?clave={self.servidor.clave}"])
+        self.assertEqual(servidor.enlaces_certificado(self.servidor),
+                         [f"http://{base}/certificado.html?clave={self.servidor.clave}"])
+
+
+class HttpsSinCryptography(CasoConCarpeta):
+    def test_avisa_y_sigue_por_http(self):
+        with mock.patch.object(servidor, "DIRECCION_RED", "127.0.0.1"), \
+                mock.patch.object(certificados, "disponible", return_value=False), \
+                mock.patch("builtins.print") as imprimir:
+            s = crear_servidor(self.dir, puerto=0, intentos=1, red=True, https=True)
+        s.server_close()
+        self.assertTrue(s.red)
+        self.assertIsNone(s.tls)
+        self.assertIn("pip install cryptography", imprimir.call_args[0][0])
+
+
+class ClaveRed(CasoConCarpeta):
+    def test_se_guarda_y_se_puede_cambiar(self):
+        clave = servidor.clave_red(self.dir)
+        self.assertGreaterEqual(len(clave), 16)
+        self.assertEqual(servidor.clave_red(self.dir), clave)
+        ruta = self.dir / ".exportador" / "clave-red.txt"
+        self.assertEqual(ruta.read_text(encoding="utf-8").strip(), clave)
+        nueva = servidor.clave_red(self.dir, nueva=True)
+        self.assertNotEqual(nueva, clave)
+        self.assertEqual(servidor.clave_red(self.dir), nueva)
+        ruta.write_text("corta", encoding="utf-8")       # estropeada: se rehace
+        self.assertNotIn(servidor.clave_red(self.dir), ("corta", nueva))
+        self.assertFalse(ruta.with_name(ruta.name + ".part").exists())
 
 
 if __name__ == "__main__":

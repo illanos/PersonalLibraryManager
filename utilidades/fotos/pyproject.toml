@@ -16,7 +16,9 @@ dependencies = ["Pillow>=11.0"]
 heic = ["pillow-heif>=0.16"]
 # Caras en la galería (galeria --caras)
 caras = ["opencv-python>=4.8"]
-todo = ["pillow-heif>=0.16", "opencv-python>=4.8"]
+# Galería por HTTPS en la red de casa (galeria --red --https)
+https = ["cryptography>=42"]
+todo = ["pillow-heif>=0.16", "opencv-python>=4.8", "cryptography>=42"]
 
 [project.scripts]
 exportador = "exportador.cli:ejecutar"

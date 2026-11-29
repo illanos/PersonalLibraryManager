@@ -51,11 +51,13 @@ utilidades/fotos/
 │       ├── lugares.py          Lugar a partir del GPS, sin conexión (GeoNames)
 │       ├── caras.py            Detección y agrupación local de caras (OpenCV, opcional)
 │       ├── limpieza.py         «Limpiar repetidas»: grupos, mejor copia, papelera, decisiones
-│       ├── servidor.py         Servidor local de la galería (favoritos, caras y limpieza)
+│       ├── servidor.py         Servidor local de la galería (favoritos, caras, limpieza, modo red)
+│       ├── certificados.py     CA de casa y certificado para la galería por HTTPS (opcional)
 │       ├── panel.py            Panel web: opciones, ejecución y progreso
 │       └── plantillas/         Interfaces web (HTML + JS sin dependencias), datos del paquete
 │           ├── galeria.html    La galería (se copia a la biblioteca como galeria.html)
 │           ├── limpiar.html    «Limpiar repetidas» (la sirve servidor.py como /limpiar.html)
+│           ├── certificado.html  Cómo instalar el certificado de casa (/certificado.html)
 │           └── panel.html      El panel (lo sirve panel.py)
 ├── tests/                      Pruebas automáticas (unittest); __init__.py añade src/ al path
 └── datos/                      (no versionada) descargas y preferencias del panel, ver abajo
@@ -120,6 +122,7 @@ ellas, la función se omite con un aviso.
 |---|---|---|
 | `pillow-heif` | `heic` | Fotos HEIC/HEIF del iPhone |
 | `opencv-python` | `caras` | Caras en la galería (`galeria --caras`) |
+| `cryptography` | `https` | Galería con candado en la red de casa (`galeria --red --https`) |
 
 Datos opcionales, descargados **una sola vez** a la carpeta de datos (después todo funciona
 sin conexión):
@@ -190,6 +193,8 @@ Opciones principales (`python -m exportador <comando> -h` para verlas todas):
 | `--sin-audio` | todo | No importar notas de voz ni audios |
 | `--sin-galeria` | todo, google | No generar la galería al terminar |
 | `--servir`, `--puerto` | galeria, todo | Abre la galería en el navegador |
+| `--red`, `--nueva-clave` | galeria, todo | Con `--servir`, verla también desde otros equipos de casa, con clave (ver *La galería web*) |
+| `--https` | galeria, todo | Con `--red`, cifrada con el certificado de casa (requiere `cryptography`) |
 | `--caras` | galeria, todo | Detecta y agrupa caras para nombrarlas (requiere `opencv-python`) |
 | `--descargar-lugares`, `--descargar-modelos-caras` | galeria, todo | Descargas únicas de datos (ver arriba) |
 | `--regenerar` | galeria | Rehace metadatos y miniaturas aunque no hayan cambiado |
@@ -366,6 +371,8 @@ Se conservan al exportar y aparecen en la galería al regenerarla.
 
 `python -m exportador galeria <biblioteca> --servir` levanta un servidor en
 `http://127.0.0.1:<puerto>/galeria.html` (solo accesible desde tu equipo) y abre el navegador.
+Con `--red` también se puede abrir desde el móvil u otro ordenador de casa (ver *Verla desde
+otros equipos de casa*, más abajo).
 
 - **Línea de tiempo** por meses, con filas justificadas y carga por lotes (miles de fotos).
 - **Vista WhatsApp** aparte (botón *WhatsApp*): lo de WhatsApp nunca se mezcla con la línea
@@ -412,6 +419,70 @@ cabeceras `Host` que no sean locales (protección frente a *DNS rebinding*) y, s
 está ocupado, prueba los siguientes. Abrir el HTML con doble clic no funciona: el navegador
 bloquea la lectura de `galeria.json` desde `file://`.
 
+### Verla desde otros equipos de casa (`--red`)
+
+`galeria <biblioteca> --servir --red`, o el botón **Ver en otros equipos** del panel, muestra
+una dirección como `http://192.168.1.158:8080/galeria.html?clave=…` para abrirla desde el móvil
+u otro ordenador conectado a la misma red. Pensado para la red de casa y nada más:
+
+- **Escucha en todas las interfaces IPv4** (`0.0.0.0`), no en IPv6: una IPv6 de casa puede ser
+  accesible desde internet, y una IPv4 privada queda detrás del router.
+- **Solo IP privadas**: a los demás equipos se les exige una IP de `10/8`, `172.16/12` o
+  `192.168/16`, y un `Host` que sea una de esas IP (un nombre no: así se evita el *DNS
+  rebinding*). Aunque alguien abriera el puerto en el router, desde internet no entra nadie.
+- **Clave**: aleatoria (96 bits), una por biblioteca, guardada en `.exportador/clave-red.txt`
+  para que el enlace guardado en el móvil siga valiendo. La primera petición la trae en
+  `?clave=`; el servidor la deja en una cookie (`HttpOnly`, `SameSite=Strict`, una por
+  puerto) para las miniaturas, los vídeos y la API. La página manda `Referrer-Policy:
+  same-origin` para que la clave no salga hacia otras webs. `--nueva-clave` la cambia: los
+  equipos que tenían la anterior dejan de entrar.
+- **Menos permisos que en el propio equipo**: desde fuera se puede ver la galería, marcar
+  favoritos y poner nombres a las caras (con `Origin` de la propia página), pero no *Limpiar
+  repetidas* (ni la página ni su API; la galería oculta el botón si no se abre desde
+  `127.0.0.1`), ni listar carpetas, ni leer nada oculto (`.exportador`, con el catálogo, los
+  informes, la papelera y la clave), ni bases de datos (`caras.sqlite`), ni salir de la
+  biblioteca. La ruta se comprueba ya resuelta (`realpath`), así que tampoco valen enlaces
+  simbólicos ni nombres cortos de Windows (`EXPORT~1`); y se rechazan `:` y `\` (flujos NTFS).
+- **Este equipo sigue igual**: lo que llega desde `127.0.0.1` se trata como siempre (sin
+  clave, con *Limpiar repetidas*). Si se abre la dirección de la red desde el propio equipo,
+  cuenta como otro equipo.
+- La consola avisa la primera vez que entra cada equipo (`Galería abierta desde otro equipo:
+  192.168.1.20`).
+- **Sin `--https`, sin cifrar**: va por HTTP y el navegador dice «No seguro». Vale para la red
+  de casa (la Wi-Fi ya va cifrada), no para internet.
+- **Firewall de Windows**: la primera vez pregunta si deja pasar a Python; hay que permitirlo
+  solo en redes privadas. Si se dijo que no, el otro equipo no carga nada (no llega ni el error).
+
+### Con candado (`--https`)
+
+Ninguna autoridad pública firma certificados para una IP privada, así que `certificados.py`
+crea una **autoridad de certificados (CA) propia de este equipo**, una sola vez, y con ella el
+certificado del servidor. Cada móvil u ordenador la instala una vez y a partir de ahí sale el
+candado. Requiere `cryptography` (extra `https`); sin él, avisa y sigue por HTTP.
+
+- **La CA solo vale para casa**: restricciones de nombre críticas que solo permiten `10/8`,
+  `172.16/12`, `192.168/16` y `127/8`, más un dominio imposible (`invalid`) para que ningún
+  nombre de dominio quede sin restringir. Aunque alguien robara su clave, un certificado
+  firmado con ella para `banco.example` o para una IP pública no lo acepta ningún equipo
+  (lo comprueba una prueba con OpenSSL). `path_length=0`: no puede crear otras CA.
+- **Dónde está**: `<datos>/https/` (`ca.crt`, `ca.key`, `servidor.crt`, `servidor.key`), fuera
+  del repositorio. La CA dura 10 años; el certificado del servidor, 397 días (el máximo que
+  aceptan los navegadores y Apple), y se rehace solo si caduca en menos de 30 días o si el
+  equipo tiene otra IP. Como la CA es la misma, los móviles no notan nada. ECDSA P-256 y SHA-256.
+  Va con la carpeta de datos: si se usa otra (otro checkout, `EXPORTADOR_DATOS`), es otra CA.
+- **Mismo puerto para HTTP y HTTPS**: `ServidorLocal.finish_request` mira el primer byte de
+  cada conexión (`MSG_PEEK`; un saludo TLS empieza por `0x16`) y solo entonces la cifra. Se hace
+  en el hilo de cada conexión, con 15 s de espera, para que una conexión callada no frene a
+  las demás. Este equipo sigue entrando por `http://127.0.0.1` (sin avisos ni certificado).
+- **A los demás equipos, a `https://`**: un `GET` sin cifrar (de una IP y Host de casa) se
+  redirige (302, no 301, para que no se quede guardado si se quita `--https`); un `POST`, 403.
+  Excepción: `/certificado.html` (cómo instalarlo en Android, iPhone, Windows y Mac, con la
+  huella SHA-256) y `/exportador-ca.crt` (el certificado, `application/x-x509-ca-cert`), que
+  se pueden abrir sin cifrar porque el móvil aún no confía en la CA. También piden la clave.
+- La cookie de la clave lleva `Secure` cuando va cifrada. TLS 1.2 o posterior.
+- El panel y la consola muestran la dirección `https://…` de la galería, la del certificado
+  (`http://…/certificado.html?clave=…`) y la huella, para comprobar que es la misma en el móvil.
+
 ## Limpiar repetidas
 
 Herramienta para quitar copias sobrantes (sobre todo de WhatsApp), grupo a grupo. Solo
@@ -453,7 +524,8 @@ funciona con `--servir` (necesita el servidor). Lógica en `limpieza.py`, interf
   `Origin` con el mismo host y puerto, `Sec-Fetch-Site: same-origin` (si el navegador lo
   envía) y la cabecera `X-Exportador-Token` con un secreto aleatorio de cada ejecución del
   servidor, que solo puede leer la propia página: otra web abierta en el navegador no puede
-  provocar estas acciones (CSRF). Como el resto del servidor, solo escucha en 127.0.0.1.
+  provocar estas acciones (CSRF). Solo desde el propio equipo: con `--red`, los demás equipos
+  no pueden abrir ni la página ni su API.
 
 ## Fusionar colecciones
 
@@ -583,6 +655,12 @@ navegador.
   título de la pestaña. Al terminar, resumen por fase (importados, ya estaban, duplicados,
   dañados, errores, peso antes → después) y botones para abrir la galería o la carpeta, y
   tras una simulación, para ejecutarlo de verdad con las mismas opciones.
+- **Ver en otros equipos** (junto a *Abrir galería*): la sirve en modo red (como `--red`) y
+  muestra arriba un aviso con la dirección, *Copiar* y *Dejar de compartir*, que la vuelve a
+  dejar solo en este equipo. Volver a abrirla no deja de compartirla; cerrar el panel, sí.
+  La casilla *HTTPS (candado)* la cifra (como `--https`) y muestra la dirección para instalar
+  el certificado y su huella; el panel recuerda la elección (`https_red` en `panel.json`).
+  `--red`, `--nueva-clave` y `--https` no salen en el formulario, porque ya tienen su botón.
 - **Fusionar**: pide la colección a añadir y la biblioteca (la misma casilla que el destino
   al importar), con las secciones *Cómo comparar* (bits y días de margen) y *Lo que se
   añade*. El progreso muestra la lectura de las dos colecciones, la comparación por días y

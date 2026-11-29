@@ -14,6 +14,11 @@ from exportador.media_utils import MARCA_PROGRESO, VARIABLE_PROGRESO
 from tests.ayudas import CasoConCarpeta, crear_foto
 
 
+def panel_certificados_disponible() -> bool:
+    from exportador import certificados
+    return certificados.disponible()
+
+
 def esperar(condicion, segundos=60):
     limite = time.time() + segundos
     while time.time() < limite:
@@ -367,6 +372,86 @@ class Http(CasoConCarpeta):
         estado, cuerpo = self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
         self.assertEqual(estado, 400)
         self.assertIn("galería", json.loads(cuerpo)["error"])
+
+    def test_compartir_la_galeria_en_casa(self):
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        clave = str(self.dir.resolve())
+        try:
+            with mock.patch("exportador.servidor.DIRECCION_RED", "127.0.0.1"), \
+                    mock.patch("builtins.print"):
+                estado, cuerpo = self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                r = json.loads(cuerpo)
+                self.assertEqual((estado, r["red"], r["clave"]), (200, [], None))
+                self.assertFalse(self.panel.galerias[clave].red)
+                estado, cuerpo = self.pedir("POST", "/api/galeria",
+                                            {"carpeta": str(self.dir), "red": True})
+                self.assertEqual(estado, 200)
+                self.assertTrue(json.loads(cuerpo)["clave"])
+                compartida = self.panel.galerias[clave]
+                self.assertTrue(compartida.red)
+                # Abrirla otra vez sin decir nada no deja de compartirla
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                self.assertIs(self.panel.galerias[clave], compartida)
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir), "red": False})
+                self.assertFalse(self.panel.galerias[clave].red)
+        finally:
+            self.panel.cerrar()
+
+    def test_https_sin_cryptography_avisa_y_se_recuerda(self):
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        clave = str(self.dir.resolve())
+        try:
+            with mock.patch("exportador.servidor.DIRECCION_RED", "127.0.0.1"), \
+                    mock.patch("exportador.certificados.disponible", return_value=False), \
+                    mock.patch("builtins.print"):
+                estado, cuerpo = self.pedir("POST", "/api/galeria", {
+                    "carpeta": str(self.dir), "red": True, "https": True})
+                r = json.loads(cuerpo)
+                self.assertEqual((estado, r["https"], r["certificado"]), (200, False, []))
+                self.assertIn("pip install cryptography", r["aviso"])
+                self.assertTrue(self.panel.preferencias["https_red"])
+                compartida = self.panel.galerias[clave]
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                self.assertIs(self.panel.galerias[clave], compartida)   # no la rehace
+            guardadas = json.loads((self.dir / "panel.json").read_text(encoding="utf-8"))
+            self.assertTrue(guardadas["https_red"])
+        finally:
+            self.panel.cerrar()
+
+    @unittest.skipUnless(panel_certificados_disponible(), "requiere cryptography")
+    def test_compartir_con_https(self):
+        from exportador import certificados
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        clave = str(self.dir.resolve())
+        try:
+            with mock.patch("exportador.servidor.DIRECCION_RED", "127.0.0.1"), \
+                    mock.patch.object(certificados, "CARPETA_HTTPS", self.dir / "https"), \
+                    mock.patch("builtins.print"):
+                _, cuerpo = self.pedir("POST", "/api/galeria", {
+                    "carpeta": str(self.dir), "red": True, "https": True})
+                r = json.loads(cuerpo)
+                self.assertTrue(r["https"])
+                self.assertEqual(r["huella"], certificados.huella(
+                    self.panel.galerias[clave].ca_der))
+                self.assertTrue(all(u.startswith("https://") for u in r["red"]))
+                # Sin decir nada: sigue compartida y cifrada
+                _, cuerpo = self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir)})
+                self.assertTrue(json.loads(cuerpo)["https"])
+                _, cuerpo = self.pedir("POST", "/api/galeria", {
+                    "carpeta": str(self.dir), "red": True, "https": False})
+                self.assertFalse(json.loads(cuerpo)["https"])
+                self.assertTrue(self.panel.galerias[clave].red)
+                self.pedir("POST", "/api/galeria", {"carpeta": str(self.dir), "red": False})
+                self.assertIsNone(self.panel.galerias[clave].tls)
+        finally:
+            self.panel.cerrar()
+
+    def test_el_modo_red_no_sale_en_el_formulario(self):
+        estado, cuerpo = self.pedir("GET", "/api/esquema")   # tiene su propio botón
+        self.assertEqual(estado, 200)
+        self.assertNotIn('"red"', cuerpo.decode())
+        self.assertNotIn('"nueva_clave"', cuerpo.decode())
+        self.assertNotIn('"https"', cuerpo.decode())
 
 
 if __name__ == "__main__":

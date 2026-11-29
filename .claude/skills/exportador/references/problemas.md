@@ -19,6 +19,13 @@
 | `AVISO: se omiten N vídeo(s): para compararlos hace falta FFmpeg` (fusionar) | Sin FFmpeg | Instalarlo; las fotos se fusionan igual |
 | La galería sale en blanco o pide servirla | Se abrió `galeria.html` con doble clic (`file://`) | `galeria <biblioteca> --servir` |
 | El puerto está ocupado | Otro servidor en 8080/8765 | Prueba solo los siguientes; o `--puerto N` |
+| Desde el móvil u otro equipo no carga la galería (se queda cargando) | Sin `--red` solo escucha en 127.0.0.1; o el Firewall de Windows bloquea a Python; o la IP no es la de ese equipo | `galeria <biblioteca> --servir --red` (o *Ver en otros equipos* en el panel) y usar la dirección que muestra; permitir Python en el firewall solo para redes privadas; comprobar la IP con `ipconfig` en el equipo de la biblioteca |
+| `Falta la clave` / `Host no permitido` desde otro equipo | Dirección sin `?clave=`, clave cambiada (`--nueva-clave`) o abierta por nombre en vez de por IP | Abrir la dirección completa que muestra el programa |
+| `Solo desde la red de casa` | El otro equipo no tiene una IP privada (p. ej. datos móviles, VPN) | Conectarlo a la Wi-Fi de casa; desde internet no se puede |
+| El navegador dice «No seguro» en otro equipo | Va por HTTP | `--https` (o casilla *HTTPS* en el panel) e instalar el certificado de casa en ese equipo |
+| «La conexión no es privada» / `NET::ERR_CERT_AUTHORITY_INVALID` con `--https` | Ese equipo aún no tiene instalado el certificado de casa | Abrir `http://<IP>:<puerto>/certificado.html?clave=…` (lo muestran el panel y la consola) y seguir los pasos; en Android, con Chrome |
+| `AVISO: HTTPS necesita cryptography` | Falta el paquete | `pip install cryptography`; mientras, sigue por HTTP |
+| Con `--https`, el equipo de la biblioteca cambió de IP y sale «La conexión no es privada» | El certificado del servidor es de la IP anterior | Cerrar y volver a abrir la galería: se rehace con la misma CA, sin reinstalar nada en los móviles. Mejor reservarle la IP en el router |
 | No aparecen las fotos de WhatsApp en la galería | Van en su vista aparte | Botón *WhatsApp* de la galería |
 | Faltan vídeos cortos en *Vídeos* | Los de menos de 5 s van en su propia categoría | Botón *Fotos en movimiento* de la galería (o *Todo*) |
 | No sale el botón *Fotos en movimiento* | No hay vídeos de menos de 5 s, se está en la vista WhatsApp o la galería es anterior a esta categoría | Volver a generarla: `galeria <biblioteca>` (no hace falta `--regenerar`) |

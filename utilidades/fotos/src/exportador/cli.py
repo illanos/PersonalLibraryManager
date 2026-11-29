@@ -8,7 +8,7 @@ Uso (con el paquete instalado, `exportador` equivale a `python -m exportador`):
     python -m exportador audio   <origen> [--destino DEST] [--simular]
     python -m exportador todo    <origen> [--destino DEST] [--simular] [--servir] [--sin-audio]
     python -m exportador google  <takeout/Google Fotos> [--destino DEST] [--simular] [--servir]
-    python -m exportador galeria <carpeta> [--servir] [--puerto N] [--regenerar] [--caras]
+    python -m exportador galeria <carpeta> [--servir [--red [--https]]] [--puerto N] [--regenerar]
     python -m exportador reorganizar <biblioteca> [--whatsapp] [--fechas-aproximadas] [--simular]
     python -m exportador fusionar <colección> --destino <biblioteca> [--simular]
     python -m exportador panel   [--puerto N]      (panel web: opciones, ejecución y progreso)
@@ -119,6 +119,17 @@ def construir_parser() -> argparse.ArgumentParser:
                    help="Puerto del servidor local (por defecto 8080; si está ocupado, el siguiente)")
     g.add_argument("--sin-navegador", action="store_true",
                    help="Con --servir, no abrir el navegador automáticamente")
+    g.add_argument("--red", action="store_true",
+                   help="Con --servir, verla también desde otros equipos de casa (solo la red "
+                        "local, nunca internet): muestra una dirección con una clave de la "
+                        "biblioteca. Limpiar repetidas sigue solo en este equipo")
+    g.add_argument("--nueva-clave", action="store_true",
+                   help="Con --red, cambiar la clave: los equipos que tenían la dirección "
+                        "anterior dejan de entrar")
+    g.add_argument("--https", action="store_true",
+                   help="Con --red, cifrada (candado) con un certificado de casa que cada "
+                        "equipo instala una vez; la dirección /certificado.html explica cómo "
+                        "(requiere pip install cryptography; sin él, sigue por HTTP)")
     g.add_argument("--caras", action="store_true",
                    help="Detectar y agrupar caras para nombrarlas en la galería (local; "
                         "requiere pip install opencv-python). Solo analiza lo nuevo")
@@ -347,7 +358,8 @@ def galeria(carpeta: Path, args, regenerar: bool = False):
     progreso("fin", "galeria")
     if generada and args.servir:
         from .servidor import servir
-        servir(carpeta, args.puerto, abrir_navegador=not args.sin_navegador)
+        servir(carpeta, args.puerto, abrir_navegador=not args.sin_navegador,
+               red=args.red, nueva_clave=args.nueva_clave, https=args.https)
 
 
 def reorganizar_biblioteca(biblioteca: Path, simular: bool, **kwargs):

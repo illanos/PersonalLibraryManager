@@ -138,6 +138,25 @@ locales): usa siempre `--servir`. Desde la galería, el botón **Limpiar repetid
 los grupos de fotos casi idénticas, propone la mejor copia y mueve las demás a una papelera
 de la biblioteca, desde la que se pueden restaurar.
 
+Para verla desde el móvil u otro ordenador de casa, usa **Ver en otros equipos** en el panel
+o añade `--red`:
+
+```powershell
+python -m exportador galeria "D:\Biblioteca" --servir --red
+```
+
+Muestra una dirección como `http://192.168.1.158:8080/galeria.html?clave=…`, que solo
+funciona desde la red de casa (nunca desde internet) y con esa clave. Desde los demás
+equipos se puede ver y marcar favoritos, pero no limpiar repetidas. La primera vez, Windows
+pregunta si deja pasar a Python: permítelo solo en redes privadas. `--nueva-clave` cambia la
+clave si has compartido la dirección con alguien que ya no debe entrar.
+
+Así el navegador dice «No seguro» porque va sin cifrar. Para que salga el candado, añade
+`--https` (o marca **HTTPS (candado)** en el panel); necesita `pip install cryptography`. El
+programa crea un certificado de casa que solo vale para tu red local, y cada móvil u ordenador
+lo instala una vez desde la dirección `…/certificado.html` que te muestra, con los pasos para
+Android, iPhone, Windows y Mac.
+
 Los vídeos de menos de 5 segundos (sobre todo, los clips de las fotos con movimiento del móvil)
 tienen su propio botón, **Fotos en movimiento**, y no salen en *Vídeos*. Es solo cosa de la
 galería: no cambian de carpeta ni de nombre, y los cortos de WhatsApp siguen en su vista.

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certificado de casa</title>
+<style>
+  :root { color-scheme: dark light; --bg: #0e0e10; --panel: #17171a; --borde: #2f2f35; --texto: #ececef;
+          --tenue: #9b9ba5; --acento: #8b6cff; --ok: #3ecf8e; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f6f8; --panel: #ffffff; --borde: #dcdce2; --texto: #1b1b1f; --tenue: #5f5f6a; --acento: #6a4ce0; --ok: #1a9a63; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--texto); font: 16px/1.5 system-ui, 'Segoe UI', sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
+  h1 { font-size: 1.35rem; margin: 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 6px; }
+  p { margin: 0; }
+  .tenue { color: var(--tenue); }
+  .tarjeta { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 16px; display: grid; gap: 8px; }
+  ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
+  .boton { display: inline-flex; justify-content: center; align-items: center; min-height: 44px; padding: 0 18px;
+           border-radius: 10px; border: 1px solid var(--borde); color: var(--texto); text-decoration: none; font-weight: 600; }
+  .boton.principal { background: var(--acento); border-color: var(--acento); color: #fff; }
+  .botones { display: flex; flex-wrap: wrap; gap: 10px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details[open] summary { margin-bottom: 8px; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; word-break: break-all; }
+  .ok { color: var(--ok); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Certificado de casa para la galería</h1>
+  <p class="tenue">Para que el navegador muestre el candado al abrir la galería desde este dispositivo, instala una vez
+    el certificado de casa. Solo vale para direcciones de tu red local (192.168…, 10…, 172.16–31…): no puede usarse
+    para hacerse pasar por ninguna web de internet.</p>
+  <p id="cifrada" class="ok" hidden>Si ves el candado en la barra de direcciones, este dispositivo ya lo tiene instalado.</p>
+
+  <div class="botones">
+    <a class="boton principal" href="exportador-ca.crt" download="exportador-ca.crt">Descargar el certificado</a>
+    <a class="boton" id="abrir" href="galeria.html">Abrir la galería con candado</a>
+  </div>
+
+  <section class="tarjeta">
+    <details open>
+      <summary>Android (Chrome)</summary>
+      <ol>
+        <li>Pulsa <b>Descargar el certificado</b>.</li>
+        <li>Abre <b>Ajustes → Seguridad y privacidad → Más ajustes de seguridad → Cifrado y credenciales →
+          Instalar un certificado → Certificado de CA</b> (el nombre cambia algo según el móvil; busca
+          «certificado» en Ajustes).</li>
+        <li>Acepta el aviso, elige <code>exportador-ca.crt</code> en Descargas y confirma con tu PIN.</li>
+        <li>Vuelve aquí y pulsa <b>Abrir la galería con candado</b>.</li>
+      </ol>
+      <p class="tenue">Firefox para Android no usa estos certificados: abre la galería con Chrome.</p>
+    </details>
+  </section>
+
+  <section class="tarjeta">
+    <details>
+      <summary>iPhone y iPad (Safari)</summary>
+      <ol>
+        <li>Pulsa <b>Descargar el certificado</b> y luego <b>Permitir</b>.</li>
+        <li>Ve a <b>Ajustes → Perfil descargado → Instalar</b> e introduce tu código.</li>
+        <li>Ve a <b>Ajustes → General → Información → Ajustes de confianza de certificados</b> y activa
+          «Exportador: galería de casa».</li>
+        <li>Vuelve aquí y pulsa <b>Abrir la galería con candado</b>.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="tarjeta">
+    <details>
+      <summary>Otro ordenador con Windows (Chrome o Edge)</summary>
+      <ol>
+        <li>Descarga el certificado y ábrelo con doble clic → <b>Instalar certificado</b>.</li>
+        <li><b>Usuario actual</b> → <b>Colocar todos los certificados en el siguiente almacén</b> →
+          <b>Entidades de certificación raíz de confianza</b> → Finalizar, y acepta el aviso.</li>
+        <li>Cierra y vuelve a abrir el navegador.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="tarjeta">
+    <details>
+      <summary>Mac</summary>
+      <ol>
+        <li>Descarga el certificado y ábrelo: se añade a <b>Acceso a Llaveros</b> (llavero «inicio de sesión»).</li>
+        <li>Haz doble clic en «Exportador: galería de casa» → <b>Confiar</b> → «Al utilizar este certificado»:
+          <b>Confiar siempre</b>.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="tarjeta">
+    <h2>Comprobar que es el tuyo</h2>
+    <p class="tenue">El ordenador de la biblioteca muestra esta misma huella (SHA-256) al compartir la galería.
+      Si no coincide, no lo instales.</p>
+    <code>{{HUELLA}}</code>
+  </section>
+
+  <p class="tenue">Para dejar de confiar en él, bórralo desde el mismo sitio donde lo instalaste.</p>
+</main>
+<script>
+  // El enlace a la galería, cifrado y con la misma clave que esta dirección
+  document.getElementById('abrir').href = 'https://' + location.host + '/galeria.html' + location.search;
+  document.getElementById('cifrada').hidden = location.protocol !== 'https:';   // (o se saltó el aviso)
+</script>
+</body>
+</html>

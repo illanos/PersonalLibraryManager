@@ -11,6 +11,15 @@ Sobre el servidor estático de Python añade lo que una galería necesita:
     peticiones que mueven o borran archivos exigen, además, el mismo origen (Origin y
     Sec-Fetch-Site) y un token secreto de esta ejecución que solo puede leer la propia
     página: otra web no puede provocarlas (CSRF).
+  - Modo red (`red=True`, `galeria --servir --red`): para verla desde otros equipos de
+    casa. Escucha también en la red local (solo IPv4) y a los demás equipos les exige:
+    una IP de red privada (10/8, 172.16/12, 192.168/16: nunca de internet), un Host que
+    sea una de esas IP, y la clave de la biblioteca (`?clave=` en la dirección, que se
+    guarda en una cookie). Desde fuera no se puede limpiar repetidas ni leer carpetas
+    internas (las que empiezan por punto, como `.exportador`) ni bases de datos.
+  - HTTPS (`https=True`, `--red --https`), con la CA propia de certificados.py: HTTP y
+    HTTPS por el mismo puerto (una conexión TLS empieza por 0x16). A los demás equipos se
+    les manda a https://, salvo la página que explica cómo instalar el certificado.
 """
 
 import functools
@@ -20,21 +29,29 @@ import json
 import os
 import re
 import secrets
+import socket
+import ssl
 import sys
 import threading
 import webbrowser
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from .media_utils import CARPETA_GALERIA
+from .media_utils import CARPETA_GALERIA, CARPETA_INTERNA
 
 RUTA_API_FAVORITOS = "/api/favoritos"
 RUTA_API_CARAS = "/api/caras"        # nombres de los grupos de caras: {grupo: nombre}
 RUTA_API_LIMPIEZA = "/api/limpieza/"
 RUTA_LIMPIAR = "/limpiar.html"
 PLANTILLA_LIMPIAR = Path(__file__).with_name("plantillas") / "limpiar.html"
+# Con HTTPS: cómo instalar el certificado de casa, y el certificado (se pueden abrir sin cifrar)
+RUTA_CERTIFICADO = "/certificado.html"
+RUTA_CA = "/exportador-ca.crt"
+PLANTILLA_CERTIFICADO = Path(__file__).with_name("plantillas") / "certificado.html"
+A_HTTPS = "a https"          # motivo especial: no es un rechazo, se manda a https://
 CABECERA_TOKEN = "X-Exportador-Token"
 # Secreto de esta ejecución del servidor para las acciones de limpieza (anti-CSRF)
 TOKEN_LIMPIEZA = secrets.token_urlsafe(24)
@@ -42,6 +59,18 @@ ACCIONES_LIMPIEZA = {"decidir", "no-repetidas", "deshacer", "restaurar", "vaciar
 MAX_CUERPO = 5 * 1024 * 1024
 TAM_BLOQUE = 256 * 1024
 _RE_RANGO = re.compile(r"bytes=(\d*)-(\d*)")
+
+# Modo red: solo redes privadas IPv4 (las de casa), nunca direcciones de internet
+REDES_DE_CASA = tuple(ipaddress.ip_network(r)
+                      for r in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+# Todas las interfaces IPv4 (incluida 127.0.0.1); IPv6 no, que puede llegar desde internet
+DIRECCION_RED = "0.0.0.0"
+ARCHIVO_CLAVE_RED = "clave-red.txt"          # dentro de .exportador/
+_RE_CLAVE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+# Lo que otro equipo no puede descargar aunque tenga la clave (caras.sqlite, a medias…)
+EXTENSIONES_PRIVADAS = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".db",
+                        ".part")
+DURACION_COOKIE = 365 * 24 * 3600
 
 
 def _es_local(nombre_host: str) -> bool:
@@ -54,12 +83,85 @@ def _es_local(nombre_host: str) -> bool:
         return False
 
 
+def _nombre_host(cabecera_host: str) -> str:
+    """El nombre de una cabecera Host, sin el puerto ni los corchetes de IPv6."""
+    return re.sub(r":\d+$", "", cabecera_host or "").strip("[]").lower()
+
+
+def _iguales(a: str, b: str) -> bool:
+    """Compara secretos en tiempo constante (admite texto no ASCII sin fallar)."""
+    return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+def en_red_de_casa(direccion: str) -> bool:
+    """True si `direccion` es una IPv4 privada (10/8, 172.16/12 o 192.168/16)."""
+    try:
+        ip = ipaddress.ip_address((direccion or "").strip("[]"))
+    except ValueError:
+        return False
+    return ip.version == 4 and any(ip in red for red in REDES_DE_CASA)
+
+
+def ips_de_casa() -> list:
+    """Las IP de este equipo en la red de casa, para los enlaces que se muestran."""
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        return []
+    return sorted({info[4][0] for info in infos if en_red_de_casa(info[4][0])},
+                  key=ipaddress.ip_address)
+
+
+def clave_red(carpeta: Path, nueva: bool = False) -> str:
+    """La clave para entrar a la galería de `carpeta` desde otros equipos.
+
+    Se guarda en `.exportador/clave-red.txt` para que el enlace guardado en el móvil siga
+    valiendo; `nueva=True` la cambia y los equipos que tenían la anterior dejan de entrar.
+    Si no se puede guardar, vale solo hasta cerrar la galería.
+    """
+    ruta = Path(carpeta) / CARPETA_INTERNA / ARCHIVO_CLAVE_RED
+    if not nueva:
+        try:
+            clave = ruta.read_text(encoding="utf-8").strip()
+            if _RE_CLAVE.fullmatch(clave):
+                return clave
+        except OSError:
+            pass
+    clave = secrets.token_urlsafe(12)
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_name(ruta.name + ".part")
+        tmp.write_text(clave + "\n", encoding="utf-8")
+        os.replace(tmp, ruta)
+    except OSError as exc:
+        print(f"Aviso: no se pudo guardar la clave de red ({exc}); "
+              "vale solo hasta cerrar la galería.")
+    return clave
+
+
+def enlaces_red(servidor, pagina: str = "galeria.html") -> list:
+    """Direcciones, con la clave, para abrir `pagina` desde otros equipos de casa.
+
+    Con HTTPS, https:// (la galería); la página del certificado va siempre por http:// para
+    poder abrirla antes de instalarlo.
+    """
+    if not getattr(servidor, "red", False):
+        return []
+    esquema = "https" if servidor.tls and pagina != RUTA_CERTIFICADO.lstrip("/") else "http"
+    puerto = servidor.server_address[1]
+    return [f"{esquema}://{ip}:{puerto}/{pagina}?clave={servidor.clave}" for ip in ips_de_casa()]
+
+
+def enlaces_certificado(servidor) -> list:
+    """Con HTTPS, dónde se explica (desde cada equipo) cómo instalar el certificado de casa."""
+    return enlaces_red(servidor, RUTA_CERTIFICADO.lstrip("/")) if servidor.tls else []
+
+
 class SoloLocal:
     """Comprobaciones comunes a los servidores locales (galería y panel)."""
 
     def _host_valido(self) -> bool:
-        host = self.headers.get("Host", "")
-        return _es_local(re.sub(r":\d+$", "", host))
+        return _es_local(_nombre_host(self.headers.get("Host", "")))
 
     def _origen_valido(self) -> bool:
         origen = self.headers.get("Origin")
@@ -83,25 +185,128 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
     }
 
+    _poner_cookie = False
+
     def log_message(self, formato, *args):   # sin una línea por cada miniatura
         pass
 
     def end_headers(self):
         self.send_header("Accept-Ranges", "bytes")
+        # En modo red la clave va en la dirección: que no salga hacia otras webs
+        self.send_header("Referrer-Policy", "same-origin")
         if self._ruta_peticion().endswith((".html", ".json")):
             self.send_header("Cache-Control", "no-cache")
+        if self._poner_cookie:
+            self._poner_cookie = False
+            segura = "; Secure" if self._cifrada() else ""
+            self.send_header("Set-Cookie", f"{self._nombre_cookie()}={self.server.clave}; "
+                             f"Max-Age={DURACION_COOKIE}; Path=/; HttpOnly; SameSite=Strict"
+                             f"{segura}")
         super().end_headers()
+
+    # --- quién puede entrar ---
+
+    def _remoto(self) -> bool:
+        """En modo red, la petición viene de otro equipo (no de este)."""
+        return getattr(self.server, "red", False) and not _es_local(self.client_address[0])
+
+    def _cifrada(self) -> bool:
+        return isinstance(self.connection, ssl.SSLSocket)
+
+    def _puede_pasar(self) -> bool:
+        """Si la petición no se puede atender, responde (403, o a https://) y devuelve False."""
+        if self._remoto():
+            motivo = self._motivo_rechazo_remoto()
+        else:
+            motivo = None if self._host_valido() else "Host no permitido"
+        if motivo == A_HTTPS:
+            self._a_https()
+            return False
+        if motivo:
+            self.send_error(HTTPStatus.FORBIDDEN, motivo)
+            return False
+        return True
+
+    def _motivo_rechazo_remoto(self):
+        """Por qué no se atiende a otro equipo de la red (None si se puede, A_HTTPS si
+        tiene que repetirla cifrada)."""
+        if not en_red_de_casa(self.client_address[0]):
+            return "Solo desde la red de casa"
+        if not en_red_de_casa(_nombre_host(self.headers.get("Host", ""))):
+            return "Host no permitido"
+        ruta = self._ruta_peticion()
+        certificado = ruta in (RUTA_CERTIFICADO, RUTA_CA) and self.server.tls is not None
+        if self.server.tls is not None and not self._cifrada() and not certificado:
+            return A_HTTPS
+        if not self._clave_valida():
+            return "Falta la clave: abre la dirección completa que muestra el exportador"
+        if ruta == RUTA_LIMPIAR or ruta.startswith(RUTA_API_LIMPIEZA):
+            return "Limpiar repetidas solo se puede usar en el equipo de la biblioteca"
+        if not certificado and ruta not in (RUTA_API_FAVORITOS, RUTA_API_CARAS) \
+                and not self._archivo_compartible():
+            return "No disponible desde otros equipos"
+        return None
+
+    def _a_https(self):
+        """La misma dirección, cifrada (el Host ya se ha comprobado: es una IP de casa)."""
+        if self.command not in ("GET", "HEAD"):
+            return self.send_error(HTTPStatus.FORBIDDEN, "Usa la dirección https://")
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", f"https://{self.headers['Host']}{self.path}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _nombre_cookie(self) -> str:
+        return f"exportador_clave_{self.server.server_address[1]}"   # una por galería
+
+    def _clave_valida(self) -> bool:
+        """La clave en la cookie o en `?clave=` (y entonces se guarda en la cookie)."""
+        clave = getattr(self.server, "clave", None)
+        if not clave:
+            return False
+        try:
+            galletas = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            galletas = SimpleCookie()
+        galleta = galletas.get(self._nombre_cookie())
+        if galleta is not None and _iguales(galleta.value, clave):
+            return True
+        en_url = parse_qs(urlsplit(self.path).query).get("clave", [""])[0]
+        if self.command in ("GET", "HEAD") and _iguales(en_url, clave):
+            self._poner_cookie = True
+            self.server.anotar_equipo(self.client_address[0])
+            return True
+        return False
+
+    def _archivo_compartible(self) -> bool:
+        """Lo que puede leer otro equipo: nada oculto (`.exportador`…), ni bases de datos,
+        ni listados de carpetas, ni nada fuera de la biblioteca (enlaces, nombres cortos)."""
+        decodificada = unquote(self._ruta_peticion())
+        if any(c in decodificada for c in ":\\\0"):   # flujos NTFS, rutas de Windows
+            return False
+        raiz = os.path.realpath(self.directory)
+        ruta = os.path.realpath(self.translate_path(self.path))   # deshace enlaces y 8.3
+        try:
+            relativa = os.path.relpath(ruta, raiz)
+        except ValueError:                                         # otra unidad
+            return False
+        partes = Path(relativa).parts
+        if not partes or relativa == os.curdir or any(p.startswith(".") for p in partes):
+            return False
+        if os.path.isdir(ruta):
+            return False
+        return not ruta.rstrip(". ").lower().endswith(EXTENSIONES_PRIVADAS)
 
     # --- GET / HEAD ---
 
     def do_HEAD(self):
-        if not self._host_valido():
-            return self.send_error(HTTPStatus.FORBIDDEN, "Host no permitido")
+        if not self._puede_pasar():
+            return
         super().do_HEAD()
 
     def do_GET(self):
-        if not self._host_valido():
-            return self.send_error(HTTPStatus.FORBIDDEN, "Host no permitido")
+        if not self._puede_pasar():
+            return
         if self._ruta_peticion() == RUTA_API_FAVORITOS:
             return self._responder_json(HTTPStatus.OK, self._leer_favoritos())
         if self._ruta_peticion() == RUTA_API_CARAS:
@@ -111,6 +316,14 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return self._servir_texto(PLANTILLA_LIMPIAR.read_bytes(), "text/html; charset=utf-8")
         if self._ruta_peticion().startswith(RUTA_API_LIMPIEZA):
             return self._limpieza_get(self._ruta_peticion()[len(RUTA_API_LIMPIEZA):])
+        if self.server.ca_der and self._ruta_peticion() == RUTA_CA:
+            return self._servir_texto(self.server.ca_der, "application/x-x509-ca-cert",
+                                      'attachment; filename="exportador-ca.crt"')
+        if self.server.ca_der and self._ruta_peticion() == RUTA_CERTIFICADO:
+            from .certificados import huella
+            pagina = PLANTILLA_CERTIFICADO.read_text(encoding="utf-8")
+            pagina = pagina.replace("{{HUELLA}}", huella(self.server.ca_der))
+            return self._servir_texto(pagina.encode("utf-8"), "text/html; charset=utf-8")
         rango = self.headers.get("Range")
         if rango and self._servir_rango(rango):
             return
@@ -165,8 +378,17 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return []
         return [x for x in datos if isinstance(x, str)] if isinstance(datos, list) else []
 
+    def _origen_valido(self) -> bool:
+        if not self._remoto():
+            return super()._origen_valido()
+        origen = self.headers.get("Origin")   # desde otro equipo: el de la propia página
+        return origen is None or urlsplit(origen).netloc.lower() == \
+            self.headers.get("Host", "").lower()
+
     def do_POST(self):
-        if not self._host_valido() or not self._origen_valido():
+        if not self._puede_pasar():
+            return
+        if not self._origen_valido():
             return self.send_error(HTTPStatus.FORBIDDEN, "Origen no permitido")
         accion = None
         if self._ruta_peticion().startswith(RUTA_API_LIMPIEZA):
@@ -237,7 +459,7 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return False
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return False
-        return hmac.compare_digest(self.headers.get(CABECERA_TOKEN, ""), TOKEN_LIMPIEZA)
+        return _iguales(self.headers.get(CABECERA_TOKEN, ""), TOKEN_LIMPIEZA)
 
     def _limpieza(self):
         from .limpieza import Limpieza
@@ -284,9 +506,11 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
     def _error_json(self, estado, texto: str):
         self._responder_json(estado, {"ok": False, "error": texto})
 
-    def _servir_texto(self, cuerpo: bytes, tipo: str):
+    def _servir_texto(self, cuerpo: bytes, tipo: str, disposicion: str = None):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", tipo)
+        if disposicion:
+            self.send_header("Content-Disposition", disposicion)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.end_headers()
         self.wfile.write(cuerpo)
@@ -304,10 +528,46 @@ class ServidorLocal(ThreadingHTTPServer):
     # En Windows SO_REUSEADDR permite "robar" un puerto ocupado: mejor desactivarlo
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
+    red = False       # True: también otros equipos de casa, con `clave`
+    clave = None
+    tls = None        # ssl.SSLContext: también HTTPS, por el mismo puerto
+    ca_der = None     # el certificado de casa que se instala en los demás equipos
+    ESPERA_TLS = 15   # segundos para empezar a hablar y para el saludo TLS
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.equipos = set()
+        self._lock_equipos = threading.Lock()
+
+    def anotar_equipo(self, ip: str):
+        """Avisa en la consola la primera vez que entra cada equipo de la red."""
+        with self._lock_equipos:
+            nuevo = ip not in self.equipos
+            self.equipos.add(ip)
+        if nuevo:
+            print(f"Galería abierta desde otro equipo: {ip}")
+
+    def finish_request(self, request, client_address):
+        """Con `tls`, cifra la conexión si empieza como TLS (0x16) y la deja tal cual si es
+        HTTP. Se hace en el hilo de cada conexión, así que una lenta no frena a las demás."""
+        if self.tls is None:
+            return super().finish_request(request, client_address)
+        try:
+            request.settimeout(self.ESPERA_TLS)
+            if request.recv(1, socket.MSG_PEEK) == b"\x16":
+                request = self.tls.wrap_socket(request, server_side=True)
+            request.settimeout(None)
+        except (OSError, ValueError):   # corte, espera agotada o certificado no aceptado
+            return
+        try:
+            super().finish_request(request, client_address)
+        finally:
+            if isinstance(request, ssl.SSLSocket):
+                self.shutdown_request(request)
 
     def handle_error(self, request, client_address):
         # El navegador corta conexiones a menudo (al saltar en un vídeo): no es un error
-        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, ssl.SSLError)):
             return
         super().handle_error(request, client_address)
 
@@ -315,28 +575,72 @@ class ServidorLocal(ThreadingHTTPServer):
 ServidorGaleria = ServidorLocal   # nombre anterior
 
 
-def ligar_local(manejador, puerto: int, intentos: int = 10) -> ServidorLocal:
-    """Servidor ligado a 127.0.0.1 en el primer puerto libre desde `puerto`."""
+def ligar_local(manejador, puerto: int, intentos: int = 10,
+                direccion: str = "127.0.0.1") -> ServidorLocal:
+    """Servidor ligado a `direccion` (127.0.0.1) en el primer puerto libre desde `puerto`."""
     ultimo_error = None
     for candidato in range(puerto, puerto + max(1, intentos)):
         try:
-            return ServidorLocal(("127.0.0.1", candidato), manejador)
+            return ServidorLocal((direccion, candidato), manejador)
         except OSError as exc:
             ultimo_error = exc
     raise OSError(f"No hay puertos libres entre {puerto} y {puerto + intentos - 1}: "
                   f"{ultimo_error}")
 
 
-def crear_servidor(carpeta: Path, puerto: int = 8080, intentos: int = 10):
-    """Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`."""
-    return ligar_local(functools.partial(ManejadorGaleria, directory=str(carpeta)),
-                       puerto, intentos)
+def crear_servidor(carpeta: Path, puerto: int = 8080, intentos: int = 10, red: bool = False,
+                   nueva_clave: bool = False, https: bool = False):
+    """Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`.
+
+    Con `red=True` también lo pueden abrir otros equipos de casa con la clave de la
+    biblioteca (`nueva_clave=True` la cambia), y con `https=True` además cifrado con la CA
+    de casa (si falta cryptography, avisa y sigue por HTTP). Ver el docstring del módulo.
+    """
+    manejador = functools.partial(ManejadorGaleria, directory=str(carpeta))
+    if not red:
+        return ligar_local(manejador, puerto, intentos)
+    clave = clave_red(carpeta, nueva=nueva_clave)
+    tls = ca_der = None
+    if https:
+        from . import certificados
+        if certificados.disponible():
+            tls = certificados.contexto_tls(ips_de_casa())
+            ca_der = certificados.certificado_ca()
+        else:
+            print(certificados.MENSAJE_SIN_CRYPTOGRAPHY)
+    servidor = ligar_local(manejador, puerto, intentos, direccion=DIRECCION_RED)
+    servidor.red, servidor.clave, servidor.tls, servidor.ca_der = True, clave, tls, ca_der
+    return servidor
 
 
-def servir(carpeta: Path, puerto: int = 8080, abrir_navegador: bool = True):
-    servidor = crear_servidor(carpeta, puerto)
+def servir(carpeta: Path, puerto: int = 8080, abrir_navegador: bool = True, red: bool = False,
+           nueva_clave: bool = False, https: bool = False):
+    if https and not red:
+        print("AVISO: --https solo se usa con --red (en este equipo no hace falta); se ignora.")
+    servidor = crear_servidor(carpeta, puerto, red=red, nueva_clave=nueva_clave,
+                              https=https and red)
     url = f"http://127.0.0.1:{servidor.server_address[1]}/galeria.html"
-    print(f"Galería disponible en {url}  (solo desde este equipo; Ctrl+C para detener)")
+    if red:
+        print(f"Galería disponible en {url}  (Ctrl+C para detener)")
+        enlaces = enlaces_red(servidor)
+        if enlaces:
+            print("Desde otros equipos de casa (solo la red local; la dirección lleva la clave):")
+            for enlace in enlaces:
+                print(f"  {enlace}")
+        else:
+            print("No encuentro la IP de este equipo en la red de casa (mírala con ipconfig). "
+                  f"Añade ?clave={servidor.clave} a la dirección.")
+        if servidor.tls is not None:
+            from .certificados import huella
+            print("Para que salga el candado, en cada equipo instala una vez el certificado de "
+                  "casa; aquí se explica cómo:")
+            for enlace in enlaces_certificado(servidor):
+                print(f"  {enlace}")
+            print(f"  Huella SHA-256 del certificado: {huella(servidor.ca_der)}")
+        print("Si en el otro equipo no carga, permite Python en el Firewall de Windows "
+              "solo para redes privadas.")
+    else:
+        print(f"Galería disponible en {url}  (solo desde este equipo; Ctrl+C para detener)")
     if abrir_navegador:
         webbrowser.open(url)
     try:
