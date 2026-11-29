@@ -52,7 +52,8 @@ módulo, `find_symbol` con `include_body` para leer solo una función o clase, y
 - **Solo local**: los servidores escuchan en `127.0.0.1`, comprueban `Host` y `Origin` y exigen un
   token para cambiar algo. Nada sale a internet sin pedirlo expresamente. Única excepción, y solo
   si se pide: la galería de Fotos con `--red` (o «Ver en otros equipos» en el panel) se abre a la
-  red de casa, con clave y solo para IP privadas; nunca a internet.
+  red de casa, con clave y solo para IP privadas (y con `--https`, cifrada con una CA de casa
+  restringida a esas IP); nunca a internet.
 - **Biblioteca estándar primero**: las dependencias opcionales se omiten con un aviso si faltan. Las
   páginas web son HTML + CSS + JS sin dependencias.
 - **Todo en español**: código, comentarios, mensajes, documentación y commits.

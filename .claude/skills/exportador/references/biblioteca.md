@@ -151,6 +151,9 @@ por qué gana una y qué metadatos gana.
   casa: `http://<IP de la red>:<puerto>/galeria.html?clave=…`. Solo IP privadas, con la clave
   de `.exportador/clave-red.txt` (`--nueva-clave` la cambia). Desde fuera no hay *Limpiar
   repetidas* ni se leen `.exportador` ni `caras.sqlite`.
+- Con `--https` además (casilla *HTTPS (candado)* en el panel; requiere `cryptography`), va
+  cifrada con una CA de casa que solo vale para IP privadas (`<datos>/https/`). Cada equipo la
+  instala una vez desde `http://<IP>:<puerto>/certificado.html?clave=…`.
 
 ## 8. Carpeta de datos del programa
 

@@ -11,10 +11,11 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `audio.py` | Notas de voz y audio: organización por fecha, copiados tal cual (sin recomprimir) | `catalogo`, `clasificacion`, `danados`, `media_utils`, `videos` | `cli` | `test_audio` |
 | `caras.py` | Caras: detección local y agrupación de caras parecidas para nombrarlas en la galería | `descargas`, `media_utils` | `cli`, `galeria`, `reorganizar`, `servidor` | `test_lugares_caras` |
 | `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_whatsapp` |
+| `certificados.py` | Certificados para servir la galería por HTTPS en la red de casa (`galeria --red --https`) | `descargas` | `panel`, `servidor` | `test_galeria`, `test_panel` |
 | `clasificacion.py` | Clasificación del contenido: WhatsApp, pegatinas, capturas y fotos en movimiento | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_galeria`, `test_whatsapp` |
 | `cli.py` | Línea de comandos del Exportador: organiza, renombra y optimiza fotos, vídeos y audio, y crea una galería web local | `audio`, `caras`, `fotos`, `fusionar`, `galeria`, `lugares`, `media_utils`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `__main__`, `panel` | `test_audio`, `test_fechas`, `test_fusionar`, `test_lugares_caras`, `test_main`, `test_panel`, `test_skill`, `test_takeout`, `test_videos_hw`, `test_whatsapp` |
 | `danados.py` | Archivos dañados: vacíos, sin cabecera válida o truncados | `media_utils` | `audio`, `fotos`, `videos` | `test_danados` |
-| `descargas.py` | Descargas únicas de datos opcionales (ciudades, modelos de caras) | — | `caras`, `lugares`, `panel` | — |
+| `descargas.py` | Descargas únicas de datos opcionales (ciudades, modelos de caras) | — | `caras`, `certificados`, `lugares`, `panel` | — |
 | `fotos.py` | Tratamiento de fotos: fecha de captura, organización Año/Mes y optimización | `catalogo`, `clasificacion`, `danados`, `media_utils`, `metadatos`, `similares` | `cli`, `fusionar`, `limpieza` | `test_danados`, `test_fechas`, `test_fotos`, `test_fusion_metadatos`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_lugares_caras`, `test_panel`, `test_similares`, `test_takeout`, `test_whatsapp` |
 | `fusion_metadatos.py` | Fusionar los metadatos de las copias iguales de una foto o un vídeo (ver fusionar.py) | `media_utils`, `metadatos`, `videos` | `fusionar` | `test_fusion_metadatos` |
 | `fusionar.py` | Fusionar colecciones: añadir a una biblioteca las fotos y vídeos de otra colección sin repetir lo que ya tiene, quedándose siempre con la copia de más calidad | `catalogo`, `clasificacion`, `fotos`, `fusion_metadatos`, `galeria`, `limpieza`, `media_utils`, `metadatos`, `similares`, `videos` | `cli` | `test_fusion_metadatos`, `test_fusionar` |
@@ -23,14 +24,14 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `lugares.py` | Lugares a partir del GPS, sin conexión (geocodificación inversa local) | `descargas` | `cli`, `galeria` | `test_lugares_caras` |
 | `media_utils.py` | Utilidades compartidas entre fotos, vídeos y galería | — | `audio`, `caras`, `catalogo`, `clasificacion`, `cli`, `danados`, `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `limpieza`, `metadatos`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `test_fechas`, `test_fusion_metadatos`, `test_media_utils`, `test_panel`, `test_takeout` |
 | `metadatos.py` | Metadatos de fotos: lectura (para buscar y filtrar) y conservación al exportar | `media_utils` | `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `takeout` | `test_fotos`, `test_fusion_metadatos`, `test_takeout` |
-| `panel.py` | Panel web local: configurar las opciones, lanzar y seguir el progreso | `cli`, `descargas`, `media_utils`, `servidor` | `cli` | `test_panel` |
+| `panel.py` | Panel web local: configurar las opciones, lanzar y seguir el progreso | `certificados`, `cli`, `descargas`, `media_utils`, `servidor` | `cli` | `test_panel` |
 | `reorganizar.py` | Reorganiza una biblioteca ya importada, solo cuando se pide explícitamente | `caras`, `catalogo`, `clasificacion`, `galeria`, `media_utils` | `cli` | `test_whatsapp` |
-| `servidor.py` | Servidor HTTP local de la galería | `caras`, `limpieza`, `media_utils` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
+| `servidor.py` | Servidor HTTP local de la galería | `caras`, `certificados`, `limpieza`, `media_utils` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
 | `similares.py` | Fotos casi idénticas: hash perceptual (dHash) y agrupación de parecidas | — | `fotos`, `fusionar`, `galeria`, `limpieza` | `test_fusionar`, `test_similares` |
 | `takeout.py` | Google Fotos (Google Takeout): empareja cada foto y vídeo con su JSON de metadatos | `media_utils`, `metadatos` | `cli` | `test_takeout` |
 | `videos.py` | Tratamiento de vídeos: fecha de grabación, organización Año/Mes y recodificación | `catalogo`, `clasificacion`, `danados`, `media_utils` | `audio`, `cli`, `fusion_metadatos`, `fusionar`, `galeria`, `limpieza` | `test_danados`, `test_fechas`, `test_fusionar`, `test_takeout`, `test_videos`, `test_videos_hw` |
 
-Otros archivos del paquete: `plantillas/galeria.html`, `plantillas/limpiar.html`, `plantillas/panel.html`.
+Otros archivos del paquete: `plantillas/certificado.html`, `plantillas/galeria.html`, `plantillas/limpiar.html`, `plantillas/panel.html`.
 
 ## Qué hay en cada módulo
 
@@ -65,6 +66,15 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `info_por_destino()` — {destino_relativo: {original, origen, fuente_fecha}} según el catálogo (vacío si no hay)
 - `class Informe` — CSV con una fila por archivo tratado, en <biblioteca>/.exportador/informes/
   - `.anotar`, `.cerrar`
+
+### `certificados.py`
+
+- `disponible()`
+- `huella()` — SHA-256 de un certificado (DER), como lo enseñan los móviles: AB:CD:…
+- `asegurar_ca()` — (certificado, clave) de la CA de este equipo: la guardada si sigue valiendo, o una nueva
+- `asegurar_certificado_servidor()` — (ruta del .crt, ruta del .key) del servidor para `ips` (y 127.0.0.1)
+- `certificado_ca()` — El certificado de la CA en DER, el que se instala en los demás equipos
+- `contexto_tls()` — Contexto TLS de servidor con el certificado para `ips` (TLS 1.2 o posterior)
 
 ### `clasificacion.py`
 
@@ -251,11 +261,12 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `en_red_de_casa()` — True si `direccion` es una IPv4 privada (10/8, 172.16/12 o 192.168/16)
 - `ips_de_casa()` — Las IP de este equipo en la red de casa, para los enlaces que se muestran
 - `clave_red()` — La clave para entrar a la galería de `carpeta` desde otros equipos
-- `enlaces_red()` — Direcciones, con la clave, para abrir la galería desde otros equipos de casa
+- `enlaces_red()` — Direcciones, con la clave, para abrir `pagina` desde otros equipos de casa
+- `enlaces_certificado()` — Con HTTPS, dónde se explica (desde cada equipo) cómo instalar el certificado de casa
 - `class SoloLocal` — Comprobaciones comunes a los servidores locales (galería y panel)
 - `class ManejadorGaleria`
 - `class ServidorLocal`
-  - `.anotar_equipo`
+  - `.anotar_equipo`, `.finish_request`
 - `ligar_local()` — Servidor ligado a `direccion` (127.0.0.1) en el primer puerto libre desde `puerto`
 - `crear_servidor()` — Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`
 - `servir()`

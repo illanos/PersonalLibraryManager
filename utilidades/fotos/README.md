@@ -151,6 +151,12 @@ equipos se puede ver y marcar favoritos, pero no limpiar repetidas. La primera v
 pregunta si deja pasar a Python: permítelo solo en redes privadas. `--nueva-clave` cambia la
 clave si has compartido la dirección con alguien que ya no debe entrar.
 
+Así el navegador dice «No seguro» porque va sin cifrar. Para que salga el candado, añade
+`--https` (o marca **HTTPS (candado)** en el panel); necesita `pip install cryptography`. El
+programa crea un certificado de casa que solo vale para tu red local, y cada móvil u ordenador
+lo instala una vez desde la dirección `…/certificado.html` que te muestra, con los pasos para
+Android, iPhone, Windows y Mac.
+
 Los vídeos de menos de 5 segundos (sobre todo, los clips de las fotos con movimiento del móvil)
 tienen su propio botón, **Fotos en movimiento**, y no salen en *Vídeos*. Es solo cosa de la
 galería: no cambian de carpeta ni de nombre, y los cortos de WhatsApp siguen en su vista.

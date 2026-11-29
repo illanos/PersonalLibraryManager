@@ -3,5 +3,7 @@ Pillow>=11.0
 pillow-heif>=0.16
 # Opcional: caras en la galería (galeria --caras). Sin él, se omiten con un aviso.
 opencv-python>=4.8
+# Opcional: galería con candado en la red de casa (galeria --red --https). Sin él, sigue por HTTP.
+cryptography>=42
 # FFmpeg (vídeos y miniaturas de vídeo) no es un paquete de Python:
 #   winget install Gyan.FFmpeg

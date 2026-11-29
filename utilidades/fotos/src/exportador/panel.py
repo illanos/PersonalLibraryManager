@@ -34,7 +34,7 @@ from .descargas import CARPETA_DATOS
 from .cli import (COMANDOS_IMPORTACION, _calidad, _positivo, _umbral_fusion,
                   comprobar_argumentos, construir_parser, destino_de)
 from .media_utils import MARCA_PROGRESO, VARIABLE_PROGRESO
-from .servidor import SoloLocal, crear_servidor, enlaces_red, ligar_local
+from .servidor import SoloLocal, crear_servidor, enlaces_certificado, enlaces_red, ligar_local
 
 CARPETA_PAQUETE = Path(__file__).resolve().parent
 # Carpeta que contiene el paquete (src/ o site-packages): las ejecuciones se lanzan desde
@@ -47,7 +47,7 @@ PREFERENCIAS = CARPETA_DATOS / "panel.json"
 COMANDOS_PANEL = ("todo", "fotos", "videos", "audio", "galeria", "reorganizar", "fusionar")
 # El panel ya abre la galería por su cuenta (un servidor que no termina nunca no
 # cabe en una ejecución con principio y fin), también para otros equipos de casa
-NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador", "red", "nueva_clave"}
+NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador", "red", "nueva_clave", "https"}
 RANGOS = {_positivo: (0, None), _calidad: (1, 100), _umbral_fusion: (0, 12)}
 # Qué pedir cuando falta una carpeta obligatoria («Elige …»)
 CARPETAS_OBLIGATORIAS = {"origen": "la carpeta de origen",
@@ -506,7 +506,8 @@ class Panel:
         return {"comando": datos.get("comando") if datos.get("comando") in ESQUEMA else "todo",
                 "valores": datos.get("valores") if isinstance(datos.get("valores"), dict) else {},
                 "recientes": [r for r in datos.get("recientes", []) if isinstance(r, str)],
-                "historial": [h for h in datos.get("historial", []) if isinstance(h, dict)]}
+                "historial": [h for h in datos.get("historial", []) if isinstance(h, dict)],
+                "https_red": datos.get("https_red") is True}
 
     def _guardar_preferencias(self):
         try:
@@ -575,27 +576,44 @@ class Panel:
 
     # --- utilidades del escritorio ---
 
-    def abrir_galeria(self, carpeta: str, red: bool = None) -> dict:
+    def abrir_galeria(self, carpeta: str, red: bool = None, https: bool = None) -> dict:
         """Levanta (o reutiliza) el servidor de la galería de `carpeta`.
 
         `red=True` la comparte con los demás equipos de casa, `red=False` deja de
-        compartirla y `None` la deja como esté. Devuelve {"url", "red": [enlaces]}.
+        compartirla y `None` la deja como esté. `https` (al compartirla) la cifra con el
+        certificado de casa; `None` usa lo que se eligió la última vez. Devuelve la dirección
+        local, los enlaces para los demás equipos y, con HTTPS, los del certificado.
         """
+        from . import certificados
         carpeta = Path(carpeta).resolve()
         if not (carpeta / "galeria.html").is_file():
             raise ErrorPanel("Esa carpeta aún no tiene galería: genérala primero.")
         with self.lock:
+            if https is None:
+                https = self.preferencias["https_red"]
+            elif https != self.preferencias["https_red"]:
+                self.preferencias["https_red"] = https
+                self._guardar_preferencias()
+            cifrar = https and certificados.disponible()
             servidor = self.galerias.get(str(carpeta))
-            if servidor is not None and red is not None and servidor.red != red:
+            compartir = bool(servidor and servidor.red) if red is None else red
+            cifrar = cifrar and compartir
+            if servidor is not None and (servidor.red != compartir
+                                         or (servidor.tls is not None) != cifrar):
                 servidor.shutdown()
                 servidor.server_close()
                 servidor = None
             if servidor is None:
-                servidor = crear_servidor(carpeta, 8080, red=bool(red))
+                servidor = crear_servidor(carpeta, 8080, red=compartir, https=cifrar)
                 threading.Thread(target=servidor.serve_forever, daemon=True).start()
                 self.galerias[str(carpeta)] = servidor
         return {"url": f"http://127.0.0.1:{servidor.server_address[1]}/galeria.html",
-                "red": enlaces_red(servidor), "clave": servidor.clave}
+                "red": enlaces_red(servidor), "clave": servidor.clave,
+                "https": servidor.tls is not None,
+                "certificado": enlaces_certificado(servidor),
+                "huella": certificados.huella(servidor.ca_der) if servidor.ca_der else None,
+                "aviso": (certificados.MENSAJE_SIN_CRYPTOGRAPHY
+                          if servidor.red and https and servidor.tls is None else None)}
 
     def elegir_carpeta(self, inicial: str = "", titulo: str = "Elige una carpeta") -> str:
         """Diálogo nativo de Windows/macOS/Linux para elegir carpeta ("" si se cancela)."""
@@ -756,9 +774,10 @@ class ManejadorPanel(SoloLocal, BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, {"ok": self.panel.detener()})
 
     def _galeria(self, datos):
-        red = datos.get("red")
+        red, https = datos.get("red"), datos.get("https")
         self._json(HTTPStatus.OK, self.panel.abrir_galeria(
-            str(datos.get("carpeta", "")), red if isinstance(red, bool) else None))
+            str(datos.get("carpeta", "")), red if isinstance(red, bool) else None,
+            https if isinstance(https, bool) else None))
 
     def _elegir_carpeta(self, datos):
         ruta = self.panel.elegir_carpeta(str(datos.get("inicial") or ""),

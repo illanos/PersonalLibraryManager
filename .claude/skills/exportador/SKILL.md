@@ -76,6 +76,7 @@ los scripts de esta skill) tampoco la necesitan.
 | Añadir otra colección o biblioteca a la suya sin repetir nada | `fusionar <colección> --destino <biblioteca>` |
 | Ver y explorar la biblioteca (buscar, favoritos, caras, lugares) | `galeria <biblioteca> --servir` |
 | Verla desde el móvil u otro ordenador de casa (solo red local) | `galeria <biblioteca> --servir --red`, o *Ver en otros equipos* en el panel |
+| Que salga el candado (HTTPS) en esos equipos | Añadir `--https` (o la casilla *HTTPS* del panel); cada equipo instala una vez el certificado desde `…/certificado.html` |
 | Quitar copias repetidas (sobre todo WhatsApp) | `galeria <biblioteca> --servir` → botón *Limpiar repetidas* |
 | Separar WhatsApp o arreglar nombres sin hora en una biblioteca antigua | `reorganizar <biblioteca> --whatsapp --fechas-aproximadas` |
 | Configurar y lanzar todo desde el navegador | `panel` |

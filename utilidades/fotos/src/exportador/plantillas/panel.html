@@ -218,7 +218,9 @@
   .compartida .texto { flex: 1 1 260px; display: grid; gap: 2px; min-width: 0; }
   .compartida strong { color: var(--info); }
   .enlaces-red { display: grid; gap: 2px; flex: 1 1 320px; min-width: 0; word-break: break-all; }
-  .enlaces-red a { color: var(--texto); }
+  .enlaces-red a, .certificado-red a { color: var(--texto); }
+  .casilla-https { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+  .certificado-red { flex-basis: 100%; word-break: break-all; }
 
   .notificacion { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2);
                   border: 1px solid var(--borde); border-radius: 10px; padding: 10px 16px; box-shadow: 0 8px 30px rgba(0,0,0,.5);
@@ -241,8 +243,15 @@
         Si no carga en el otro equipo, permite Python en el Firewall de Windows solo para redes privadas.</span>
     </div>
     <div class="enlaces-red mono" id="enlaces-red"></div>
+    <label class="casilla-https" title="Cifrada, con un certificado de casa que cada equipo instala una vez">
+      <input type="checkbox" id="c-https"> HTTPS (candado)</label>
     <button type="button" class="boton" id="b-copiar-red">Copiar</button>
     <button type="button" class="boton" id="b-dejar-compartir">Dejar de compartir</button>
+    <div class="certificado-red ayuda" id="certificado-red" hidden>
+      Para que salga el candado, en cada móvil u ordenador instala una vez el certificado de casa: abre en él
+      <span id="enlaces-certificado" class="mono"></span> y sigue los pasos. Comprueba que la huella coincide:
+      <code id="huella-red"></code>
+    </div>
   </section>
   <div class="columna">
     <section class="tarjeta" aria-labelledby="t-form">
@@ -979,13 +988,17 @@ async function abrirGaleria(carpeta) {
 
 // La galería que se ve en otros equipos de casa (solo una a la vez en el aviso)
 let compartida = null;
-async function compartirGaleria(carpeta, compartir) {
+// `https` sin indicar: lo que se eligió la última vez (lo recuerda el panel)
+async function compartirGaleria(carpeta, compartir, https) {
   try {
-    const r = await api("/api/galeria", { carpeta, red: compartir });
+    const r = await api("/api/galeria", { carpeta, red: compartir, https });
     pintarCompartida(compartir ? carpeta : null, r);
     if (!compartir) notificar("La galería ya solo se ve desde este equipo.");
+    if (r.aviso) notificar(r.aviso, true);
   } catch (e) { notificar(e.message, true); }
 }
+
+const enlace = (u) => crear("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, u);
 
 function pintarCompartida(carpeta, r) {
   compartida = carpeta && { carpeta, enlaces: r.red };
@@ -993,8 +1006,12 @@ function pintarCompartida(carpeta, r) {
   if (!carpeta) return;
   $("#b-copiar-red").hidden = !r.red.length;
   $("#enlaces-red").replaceChildren(...(r.red.length
-    ? r.red.map((u) => crear("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, u))
+    ? r.red.map(enlace)
     : [crear("span", {}, `No encuentro la IP de este equipo en la red de casa (mírala con ipconfig). Añade ?clave=${r.clave} a la dirección.`)]));
+  $("#c-https").checked = r.https;
+  $("#certificado-red").hidden = !r.https;
+  $("#enlaces-certificado").replaceChildren(...r.certificado.flatMap((u, i) => i ? [" o ", enlace(u)] : [enlace(u)]));
+  $("#huella-red").textContent = r.huella || "";
 }
 
 async function abrirCarpeta(carpeta) {
@@ -1054,6 +1071,7 @@ async function iniciar() {
   $("#b-ver-galeria").addEventListener("click", () => abrirGaleria(ultimaComprobacion.carpeta));
   $("#b-compartir-galeria").addEventListener("click", () => compartirGaleria(ultimaComprobacion.carpeta, true));
   $("#b-dejar-compartir").addEventListener("click", () => compartida && compartirGaleria(compartida.carpeta, false));
+  $("#c-https").addEventListener("change", () => compartida && compartirGaleria(compartida.carpeta, true, $("#c-https").checked));
   $("#b-copiar-red").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(compartida.enlaces.join("\n")); notificar("Dirección copiada."); }
     catch { notificar("No se pudo copiar: selecciónala y cópiala a mano.", true); }
