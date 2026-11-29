@@ -94,19 +94,37 @@ uv pip install --python "$env:LOCALAPPDATA\serena-agent\Scripts\python.exe" sere
 
 `bottle` va primero porque, instalado junto con el resto, `uv` falla en Windows al limpiar su carpeta
 `.data` («el archivo está siendo utilizado por otro proceso»). Después, añade el servidor a
-`mcpServers` en `~/.claude.json` (con tu ruta) y abre una sesión nueva:
+`mcpServers` en `~/.claude.json` (con tu ruta):
 
 ```json
 "serena": {
   "type": "stdio",
   "command": "C:/Users/<tú>/AppData/Local/serena-agent/Scripts/serena.exe",
-  "args": ["start-mcp-server", "--context", "claude-code", "--project-from-cwd",
+  "args": ["start-mcp-server", "--context", "claude-code",
            "--agent-interface", "tools", "--open-web-dashboard", "False"]
 }
 ```
 
-`--project-from-cwd` hace que valga para cualquier worktree. En `~/.serena/serena_config.yml`
-conviene poner `web_dashboard_open_on_launch: false` (si no, abre el navegador en cada sesión).
+Arranca sin proyecto a propósito: la app de escritorio de Claude lanza los servidores MCP desde la
+carpeta principal del repositorio y no desde el worktree de la sesión, así que con
+`--project-from-cwd` Serena abriría la copia equivocada. En su lugar, un hook en
+`~/.claude/settings.json` le pide a Claude, al empezar cada sesión, que active su directorio de
+trabajo:
+
+```json
+"hooks": {
+  "SessionStart": [{ "hooks": [{
+    "type": "command",
+    "command": "C:/Users/<tú>/AppData/Local/serena-agent/Scripts/serena-hooks.exe",
+    "args": ["activate", "--client", "claude-code"]
+  }] }]
+}
+```
+
+Y en `~/.serena/serena_config.yml`: `web_dashboard_open_on_launch: false` (si no, abre el navegador
+en cada sesión) y, en `excluded_tools`, las mismas herramientas que excluye `.serena/project.yml`:
+como el proyecto se activa después de arrancar, las de `project.yml` ya no llegan a ocultarse.
+Luego abre una sesión nueva.
 
 ## Licencia
 
