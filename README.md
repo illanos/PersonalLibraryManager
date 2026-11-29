@@ -43,6 +43,7 @@ utilidades/
 herramientas/            mapas, pruebas y plantilla para utilidades nuevas
 .claude/skills/          skills de Claude Code, una por utilidad
 CLAUDE.md, MAPA.md       guía y mapa del repositorio para el agente
+.serena/project.yml      configuración del índice de código (Serena, opcional)
 fotos.bat, notas.bat     abrir cada utilidad con doble clic
 ```
 
@@ -74,6 +75,56 @@ Abre [Claude Code](https://claude.com/claude-code) en esta carpeta y pídele, en
 quieras hacer: «importa las fotos del móvil», «apúntame que el martes viene el instalador», «busca lo
 que tenía anotado de la cocina», «añade una utilidad para las recetas». `CLAUDE.md` y los mapas le
 dicen dónde está cada cosa y las skills, cómo se usa cada utilidad.
+
+### Índice del código (opcional)
+
+Con el servidor MCP [Serena](https://github.com/oraios/serena), Claude Code busca clases y funciones
+por su nombre y lee solo la que necesita, en vez de hacer `grep` y abrir archivos enteros: gasta
+muchos menos tokens. Funciona en local, con un servidor de lenguaje para Python. Su configuración
+para este repositorio está en `.serena/project.yml`: solo Python y sin las memorias ni la
+incorporación de Serena, porque eso ya lo hacen los `MAPA.md`.
+
+Para instalarlo (hace falta [uv](https://docs.astral.sh/uv/)):
+
+```powershell
+uv venv "$env:LOCALAPPDATA\serena-agent" --python 3.13
+uv pip install --python "$env:LOCALAPPDATA\serena-agent\Scripts\python.exe" bottle==0.13.5
+uv pip install --python "$env:LOCALAPPDATA\serena-agent\Scripts\python.exe" serena-agent==2.1.0
+```
+
+`bottle` va primero porque, instalado junto con el resto, `uv` falla en Windows al limpiar su carpeta
+`.data` («el archivo está siendo utilizado por otro proceso»). Después, añade el servidor a
+`mcpServers` en `~/.claude.json` (con tu ruta):
+
+```json
+"serena": {
+  "type": "stdio",
+  "command": "C:/Users/<tú>/AppData/Local/serena-agent/Scripts/serena.exe",
+  "args": ["start-mcp-server", "--context", "claude-code",
+           "--agent-interface", "tools", "--open-web-dashboard", "False"]
+}
+```
+
+Arranca sin proyecto a propósito: la app de escritorio de Claude lanza los servidores MCP desde la
+carpeta principal del repositorio y no desde el worktree de la sesión, así que con
+`--project-from-cwd` Serena abriría la copia equivocada. En su lugar, un hook en
+`~/.claude/settings.json` le pide a Claude, al empezar cada sesión, que active su directorio de
+trabajo:
+
+```json
+"hooks": {
+  "SessionStart": [{ "hooks": [{
+    "type": "command",
+    "command": "C:/Users/<tú>/AppData/Local/serena-agent/Scripts/serena-hooks.exe",
+    "args": ["activate", "--client", "claude-code"]
+  }] }]
+}
+```
+
+Y en `~/.serena/serena_config.yml`: `web_dashboard_open_on_launch: false` (si no, abre el navegador
+en cada sesión) y, en `excluded_tools`, las mismas herramientas que excluye `.serena/project.yml`:
+como el proyecto se activa después de arrancar, las de `project.yml` ya no llegan a ocultarse.
+Luego abre una sesión nueva.
 
 ## Licencia
 

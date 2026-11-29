@@ -16,6 +16,17 @@ documentación y su skill.
 
 «Notas de voz» puede ser de las dos: los audios del móvil o de WhatsApp que se guardan con las
 fotos son de **Fotos** (`exportador audio`); apuntar algo hablando, como en una libreta, es **Notas**.
+«Obsidian» no es de este repositorio: es una bóveda aparte que se lee y escribe con el MCP `obsidian`.
+
+## Buscar en el código
+
+Si está el MCP **Serena** (`.serena/project.yml`; cómo instalarlo, en el README), arranca sin
+proyecto: actívalo con `activate_project` sobre el directorio de trabajo de la sesión (en un
+worktree, el worktree, no la carpeta principal del repositorio). Úsalo para el Python en vez de `grep` y de leer
+archivos enteros: `get_symbols_overview` para ver qué hay en un
+módulo, `find_symbol` con `include_body` para leer solo una función o clase, y
+`find_referencing_symbols` para saber quién la usa. `grep` y `Read`, para lo que no es Python
+(Markdown, HTML, JS, `.bat`) o para unas pocas líneas ya localizadas.
 
 ## Raíz
 
