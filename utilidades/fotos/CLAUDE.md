@@ -22,6 +22,7 @@ audios. Interfaces: línea de comandos, panel web y galería web.
 | Google Fotos (Takeout) | `takeout.py` |
 | Fusionar colecciones | `fusionar.py` y `fusion_metadatos.py` |
 | La galería: índice, miniaturas / página / servidor | `galeria.py` / `plantillas/galeria.html` / `servidor.py` |
+| Descargar o compartir varias desde la galería | `plantillas/galeria.html` (selección, compartir por tandas), `servidor.py` (`/api/descarga`) y `zip_seleccion.py` |
 | Verla desde otros equipos (modo red, HTTPS y su certificado) | `servidor.py`, `certificados.py`, `plantillas/certificado.html` |
 | Caras y lugares | `caras.py`, `lugares.py` (datos descargados con `descargas.py`) |
 | El panel | `panel.py` y `plantillas/panel.html` |

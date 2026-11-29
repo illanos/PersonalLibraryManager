@@ -52,6 +52,7 @@ utilidades/fotos/
 │       ├── caras.py            Detección y agrupación local de caras (OpenCV, opcional)
 │       ├── limpieza.py         «Limpiar repetidas»: grupos, mejor copia, papelera, decisiones
 │       ├── servidor.py         Servidor local de la galería (favoritos, caras, limpieza, modo red)
+│       ├── zip_seleccion.py    ZIP al vuelo con lo elegido en la galería (descargar varias)
 │       ├── certificados.py     CA de casa y certificado para la galería por HTTPS (opcional)
 │       ├── panel.py            Panel web: opciones, ejecución y progreso
 │       └── plantillas/         Interfaces web (HTML + JS sin dependencias), datos del paquete
@@ -404,6 +405,24 @@ otros equipos de casa*, más abajo).
   Cada foto tiene su propio enlace (`galeria.html#ruta`), y el botón *Atrás* cierra el visor.
 - **Favoritos** guardados en `_galeria/favoritos.json` (o en el navegador si se sirve con
   otro servidor).
+- **Seleccionar varias** (botón *Seleccionar*, Ctrl+clic, o en el móvil mantener pulsada una
+  foto): tocar elige en vez de abrir, Mayús+clic elige un tramo, el círculo de cada mes elige el
+  mes entero y *Todas* lo que se ve. Lo elegido sigue elegido aunque se cambien los filtros (la
+  barra de abajo dice cuántos no se ven). Con lo elegido, de más antiguo a más reciente:
+  - **Descargar**: una sola, tal cual; varias, *Todo en un .zip* o *Una a una* (hasta 50). El
+    .zip lo prepara el servidor (ver más abajo); servida con otro servidor, una a una.
+  - **Compartir** (WhatsApp, Telegram…, también en el visor, de una en una): la hoja de
+    compartir del sistema (Web Share). Solo hay en contexto seguro: este equipo o `--red
+    --https`; por HTTP en la red el botón sale en el móvil y explica cómo poner el candado.
+    Chrome deja **10 archivos y 50 MB por vez** y solo ciertos tipos (`kMaxSharedFileCount`,
+    `kMaxSharedFileBytes` y las listas de `share_service_impl.cc` en Chromium), y `canShare()`
+    no lo comprueba: falla al compartir con un `NotAllowedError` igual que si el toque fuera
+    viejo. Así que la página reparte en tandas que cumplen esos límites, deja fuera (y lo dice)
+    lo de más de 50 MB o de un tipo no admitido (`.mov` sí: se comparte como `.mp4`, que es el
+    mismo formato) y comparte cada tanda con un toque. La tanda se carga en memoria antes; si
+    tarda más de lo que el navegador da por bueno el toque (5 s en Chrome, menos en Safari),
+    pide otro («Listo: toca Compartir»). La siguiente tanda se carga mientras se está en
+    WhatsApp, y el toque siguiente la comparte en el acto.
 
 Regenerar es incremental: lo que no ha cambiado reutiliza metadatos, miniatura, hash
 perceptual y lugar; las caras se guardan en `_galeria/caras.sqlite` y cada foto se analiza
@@ -416,7 +435,23 @@ nada. Con 45.800 archivos sin cambios, abrir la galería pasó de 2 min 15 s (co
 
 El servidor admite peticiones parciales (para saltar en los vídeos y para Safari), rechaza
 cabeceras `Host` que no sean locales (protección frente a *DNS rebinding*) y, si el puerto
-está ocupado, prueba los siguientes. Abrir el HTML con doble clic no funciona: el navegador
+está ocupado, prueba los siguientes.
+
+**Descargar varias en un .zip** (`zip_seleccion.py`): la página manda las rutas a `POST
+/api/descarga` (JSON, con `Origin` de la propia página, como los favoritos) y recibe una
+dirección secreta, `/api/descarga/<id>`, que vale una hora (se guardan las 20 últimas) y a la
+que navega para descargarlo. Solo entra lo que se podría abrir suelto desde otro equipo
+(`_archivo_compartible`: nada oculto, ni bases de datos, ni carpetas, ni fuera de la
+biblioteca), lo mismo desde este equipo que desde los demás; lo que ya no existe se salta y se
+avisa. El ZIP va sin comprimir y sin archivo temporal, escrito directamente en la conexión, y
+con su tamaño exacto en `Content-Length` (el navegador enseña cuánto falta). No usa `zipfile`:
+al escribir en algo que no se puede rebobinar pone el CRC detrás de cada archivo («data
+descriptor»), y los descompresores de Java (Android) no lo aceptan sin comprimir; aquí cada
+archivo se lee dos veces (CRC y contenido; la segunda sale de la caché) y todo va en su
+cabecera, con ZIP64 si hace falta. Si un archivo cambia entre que se pide y se descarga, `409`;
+si cambia a medias, se corta la descarga (mejor que un ZIP estropeado). Los nombres van sin
+carpetas y sin repetirse (`IMG_0001 (2).jpg`), y el .zip se llama como la galería con las
+fechas: `Biblioteca 2024-05-01 a 2024-05-28 (12).zip`. Abrir el HTML con doble clic no funciona: el navegador
 bloquea la lectura de `galeria.json` desde `file://`.
 
 ### Verla desde otros equipos de casa (`--red`)
@@ -437,7 +472,8 @@ u otro ordenador conectado a la misma red. Pensado para la red de casa y nada m�
   same-origin` para que la clave no salga hacia otras webs. `--nueva-clave` la cambia: los
   equipos que tenían la anterior dejan de entrar.
 - **Menos permisos que en el propio equipo**: desde fuera se puede ver la galería, marcar
-  favoritos y poner nombres a las caras (con `Origin` de la propia página), pero no *Limpiar
+  favoritos, poner nombres a las caras (con `Origin` de la propia página) y descargar lo
+  elegido en un .zip (con las mismas reglas que los archivos sueltos), pero no *Limpiar
   repetidas* (ni la página ni su API; la galería oculta el botón si no se abre desde
   `127.0.0.1`), ni listar carpetas, ni leer nada oculto (`.exportador`, con el catálogo, los
   informes, la papelera y la clave), ni bases de datos (`caras.sqlite`), ni salir de la

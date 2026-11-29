@@ -26,6 +26,10 @@
 | «La conexión no es privada» / `NET::ERR_CERT_AUTHORITY_INVALID` con `--https` | Ese equipo aún no tiene instalado el certificado de casa | Abrir `http://<IP>:<puerto>/certificado.html?clave=…` (lo muestran el panel y la consola) y seguir los pasos; en Android, con Chrome |
 | `AVISO: HTTPS necesita cryptography` | Falta el paquete | `pip install cryptography`; mientras, sigue por HTTP |
 | Con `--https`, el equipo de la biblioteca cambió de IP y sale «La conexión no es privada» | El certificado del servidor es de la IP anterior | Cerrar y volver a abrir la galería: se rehace con la misma CA, sin reinstalar nada en los móviles. Mejor reservarle la IP en el router |
+| En el móvil, *Compartir* dice que hace falta el candado | La galería va por HTTP: el navegador solo deja compartir archivos con HTTPS (o en el propio equipo) | `--red --https` (o casilla *HTTPS* en el panel) e instalar una vez el certificado de casa; mientras, *Descargar* |
+| *Compartir* pide tocar otra vez, o va de 10 en 10 | El navegador exige un toque reciente (y cargar las fotos tarda) y deja 10 archivos y 50 MB por vez | Normal: tocar *Compartir* de nuevo para cada tanda; la siguiente se carga mientras tanto |
+| «N no se pueden compartir desde el navegador» | Más de 50 MB (vídeos largos) o un tipo que el navegador no comparte (HEIC, AVI, MKV, AAC…) | *Descargar* y compartirlas desde la galería del móvil |
+| El .zip de la galería da «ha caducado» o «ha cambiado» | La dirección del .zip vale una hora, y no si un archivo ha cambiado desde que se pidió | Volver a pulsar *Descargar* |
 | No aparecen las fotos de WhatsApp en la galería | Van en su vista aparte | Botón *WhatsApp* de la galería |
 | Faltan vídeos cortos en *Vídeos* | Los de menos de 5 s van en su propia categoría | Botón *Fotos en movimiento* de la galería (o *Todo*) |
 | No sale el botón *Fotos en movimiento* | No hay vídeos de menos de 5 s, se está en la vista WhatsApp o la galería es anterior a esta categoría | Volver a generarla: `galeria <biblioteca>` (no hace falta `--regenerar`) |

@@ -11,8 +11,9 @@ o cámara. Todo funciona en tu equipo, sin subir nada a ningún sitio.
 - **Incremental**: vuelve a importar la misma carpeta cuando quieras; solo se procesa lo nuevo.
 - **Detecta** duplicados, fotos casi idénticas (copias de WhatsApp, reenvíos) y archivos dañados.
 - **WhatsApp aparte**: lo de WhatsApp va a su propia carpeta y la galería no lo mezcla con el resto.
-- **Galería web**: línea de tiempo, buscador, favoritos, caras, lugares sin conexión y una
-  herramienta para **limpiar repetidas** con papelera restaurable.
+- **Galería web**: línea de tiempo, buscador, favoritos, caras, lugares sin conexión,
+  **seleccionar varias** para descargarlas (en un .zip) o compartirlas desde el móvil
+  (WhatsApp, Telegram…) y una herramienta para **limpiar repetidas** con papelera restaurable.
 - **Google Fotos (Takeout)**: importa la descarga de Google Fotos grabando en cada foto y
   vídeo lo que dicen sus JSON (fecha, GPS, personas, descripción y álbumes como etiquetas).
 - **Fusiona colecciones**: añade otra biblioteca (p. ej. la de Google Fotos) sin repetir
@@ -138,6 +139,14 @@ locales): usa siempre `--servir`. Desde la galería, el botón **Limpiar repetid
 los grupos de fotos casi idénticas, propone la mejor copia y mueve las demás a una papelera
 de la biblioteca, desde la que se pueden restaurar.
 
+Con **Seleccionar** (o, en el móvil, manteniendo pulsada una foto) se eligen varias: tocando,
+con Mayús+clic para un tramo o con el círculo de cada mes. Abajo sale una barra para
+**descargarlas** (todas en un .zip, o una a una) o **compartirlas** con WhatsApp, Telegram o lo
+que tenga el móvil. Compartir solo funciona en el propio equipo o con candado (`--red --https`),
+y el navegador deja mandar 10 fotos (y 50 MB) cada vez: si son más, se comparten por tandas,
+tocando *Compartir* otra vez para cada una. Lo de más de 50 MB (vídeos largos) hay que
+descargarlo.
+
 Para verla desde el móvil u otro ordenador de casa, usa **Ver en otros equipos** en el panel
 o añade `--red`:
 
@@ -147,7 +156,7 @@ python -m exportador galeria "D:\Biblioteca" --servir --red
 
 Muestra una dirección como `http://192.168.1.158:8080/galeria.html?clave=…`, que solo
 funciona desde la red de casa (nunca desde internet) y con esa clave. Desde los demás
-equipos se puede ver y marcar favoritos, pero no limpiar repetidas. La primera vez, Windows
+equipos se puede ver, marcar favoritos y descargar o compartir, pero no limpiar repetidas. La primera vez, Windows
 pregunta si deja pasar a Python: permítelo solo en redes privadas. `--nueva-clave` cambia la
 clave si has compartido la dirección con alguien que ya no debe entrar.
 

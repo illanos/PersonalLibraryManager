@@ -1,10 +1,12 @@
 import http.client
+import io
 import json
 import socket
 import ssl
 import sys
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -219,6 +221,79 @@ class Servidor(CasoConCarpeta):
         r, _ = self.pedir("POST", "/api/favoritos", b'{"no": "lista"}', json_)
         self.assertEqual(r.status, 400)
 
+    def pedir_descarga(self, srcs, **cabeceras):
+        cuerpo = json.dumps({"srcs": srcs, "nombre": "Galería 2024-05-12 (3)"}).encode()
+        r, datos = self.pedir("POST", "/api/descarga", cuerpo,
+                              {"Content-Type": "application/json", **cabeceras})
+        return r, json.loads(datos) if r.getheader("Content-Type", "").startswith(
+            "application/json") else datos
+
+    def test_descargar_varias_en_un_zip(self):
+        crear_foto(self.dir / "2024" / "05-Mayo" / "IMG_0001.jpg")
+        crear_foto(self.dir / "2023" / "01-Enero" / "IMG_0001.jpg", color=(10, 20, 30))
+        srcs = ["2024/05-Mayo/IMG_0001.jpg", "2023/01-Enero/IMG_0001.jpg", "video.mp4",
+                "2024/05-Mayo/IMG_0001.jpg", "2024/05-Mayo/borrada.jpg"]
+        r, datos = self.pedir_descarga(srcs)
+        self.assertEqual(r.status, 200, datos)
+        self.assertEqual((datos["archivos"], datos["faltan"]), (3, 1))   # sin repetir
+        self.assertEqual(datos["nombre"], "Galería 2024-05-12 (3).zip")
+        self.assertTrue(datos["url"].startswith("api/descarga/"))
+        r, cuerpo = self.pedir("GET", "/" + datos["url"])
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "application/zip"))
+        self.assertEqual(int(r.getheader("Content-Length")), len(cuerpo), datos["bytes"])
+        self.assertIn("filename*=UTF-8''Galer%C3%ADa", r.getheader("Content-Disposition"))
+        self.assertIsNone(r.getheader("Accept-Ranges"))
+        with zipfile.ZipFile(io.BytesIO(cuerpo)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.namelist(), ["IMG_0001.jpg", "IMG_0001 (2).jpg", "video.mp4"])
+            self.assertEqual(z.read("video.mp4"), (self.dir / "video.mp4").read_bytes())
+        # La dirección vale más de una vez, hasta que cambia algo o caduca
+        r, _ = self.pedir("GET", "/" + datos["url"])
+        self.assertEqual(r.status, 200)
+        (self.dir / "video.mp4").write_bytes(b"otro")
+        r, _ = self.pedir("GET", "/" + datos["url"])
+        self.assertEqual(r.status, 409)
+        r, _ = self.pedir("GET", "/api/descarga/inventada")
+        self.assertEqual(r.status, 404)
+
+    def test_descarga_solo_de_la_biblioteca(self):
+        (self.dir / ".exportador").mkdir()
+        (self.dir / ".exportador" / "catalogo.sqlite").write_bytes(b"SQLite")
+        (self.dir / "_galeria").mkdir()
+        (self.dir / "_galeria" / "caras.sqlite").write_bytes(b"SQLite")
+        for src in (".exportador/catalogo.sqlite", "_galeria/caras.sqlite", "_galeria",
+                    "/video.mp4", "C:/Windows/win.ini", "video.mp4::$DATA", "..\\video.mp4"):
+            with self.subTest(src=src):
+                r, datos = self.pedir_descarga(["video.mp4", src])
+                self.assertEqual(r.status, 400, datos)
+        for srcs in ([], "video.mp4", [1], [""]):
+            with self.subTest(srcs=srcs):
+                r, _ = self.pedir_descarga(srcs)
+                self.assertEqual(r.status, 400)
+        r, datos = self.pedir_descarga(["no-esta.jpg"])
+        self.assertEqual(r.status, 404)
+        r, _ = self.pedir_descarga(["video.mp4"], Origin="https://evil.example")
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("POST", "/api/descarga", b'{"srcs": ["video.mp4"]}',
+                          {"Content-Type": "text/plain"})
+        self.assertEqual(r.status, 415)
+
+    def test_la_pagina_pide_el_zip_donde_lo_da_el_servidor(self):
+        pagina = galeria.PLANTILLA.read_text(encoding="utf-8")
+        self.assertIn(f"fetch('{servidor.RUTA_API_DESCARGA.lstrip('/')}'", pagina)
+        self.assertIn("COMPARTIR_MAX = 10, COMPARTIR_BYTES = 50 * 1024 * 1024", pagina)   # Chrome
+
+    def test_las_descargas_caducan(self):
+        r, datos = self.pedir_descarga(["video.mp4"])
+        with mock.patch.object(servidor.time, "monotonic",
+                               return_value=servidor.time.monotonic() + servidor.DURACION_DESCARGA + 1):
+            r, _ = self.pedir("GET", "/" + datos["url"])
+        self.assertEqual(r.status, 404)
+        primeras = [self.pedir_descarga(["video.mp4"])[1]["url"]
+                    for _ in range(servidor.MAX_DESCARGAS + 1)]
+        self.assertEqual(self.pedir("GET", "/" + primeras[0])[0].status, 404)   # la más antigua
+        self.assertEqual(self.pedir("GET", "/" + primeras[-1])[0].status, 200)
+
 
 class ServidorEnRed(CasoConCarpeta):
     """Modo red: otros equipos de casa, con clave. Se liga a 127.0.0.1 (sin avisos del
@@ -348,6 +423,26 @@ class ServidorEnRed(CasoConCarpeta):
         r, _ = self.pedir("POST", f"/api/favoritos?clave={self.servidor.clave}", b'["b.jpg"]',
                           json_, con_clave=False)
         self.assertEqual(r.status, 403)            # la clave en la dirección, solo al abrirla
+
+    def test_descarga_desde_otro_equipo(self):
+        json_ = {"Content-Type": "application/json", "Origin": f"http://{self.host}"}
+        cuerpo = b'{"srcs": ["video.mp4", "_galeria/thumbs/a.webp"]}'
+        r, datos = self.pedir("POST", "/api/descarga", cuerpo, json_, con_clave=False)
+        self.assertEqual(r.status, 403)
+        r, datos = self.pedir("POST", "/api/descarga", cuerpo, json_)
+        self.assertEqual(r.status, 200, datos)
+        url = "/" + json.loads(datos)["url"]
+        r, _ = self.pedir("GET", url, con_clave=False)
+        self.assertEqual(r.status, 403)                   # la dirección sola no basta
+        r, datos = self.pedir("GET", url)
+        self.assertEqual(r.status, 200)
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            self.assertEqual(z.namelist(), ["video.mp4", "a.webp"])
+        for src in ("_galeria/caras.sqlite", ".exportador/catalogo.sqlite", "2024"):
+            with self.subTest(src=src):
+                r, _ = self.pedir("POST", "/api/descarga",
+                                  json.dumps({"srcs": [src]}).encode(), json_)
+                self.assertEqual(r.status, 400)
 
     def test_este_equipo_sigue_como_siempre(self):
         self.ip_cliente = "127.0.0.1"

@@ -158,6 +158,60 @@
                         gap: 2px; padding: 4px; background: none; color: var(--tenue); }
   .minis.caras small { font-size: .72rem; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .etq.con-cara { display: inline-flex; align-items: center; gap: 6px; padding-left: 4px; }
+
+  /* ---------- Selección: descargar o compartir varias ---------- */
+  .item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .marca { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%;
+           border: 2px solid #fff; background: rgba(0,0,0,.3); display: none; place-items: center;
+           filter: drop-shadow(0 0 2px rgba(0,0,0,.7)); pointer-events: none; }
+  .marca svg, .marca-mes svg { width: 14px; height: 14px; stroke-width: 3; }
+  .marca svg { opacity: 0; }
+  body.seleccionando .marca { display: grid; }
+  body.seleccionando .estrella { display: none; }
+  body.seleccionando .item:hover img { transform: none; }
+  .item.elegida { background: rgba(139,108,255,.32); }
+  body.seleccionando .item.elegida img, body.seleccionando .item.elegida .sin-mini {
+    transform: scale(.86); border-radius: 6px; }
+  .item.elegida .marca { background: var(--acento); border-color: var(--acento); }
+  .item.elegida .marca svg { opacity: 1; }
+  .marca-mes { display: none; width: 22px; height: 22px; padding: 0; margin-right: 8px; vertical-align: -5px;
+               border: 2px solid var(--tenue); border-radius: 50%; background: none; color: transparent;
+               cursor: pointer; place-items: center; }
+  body.seleccionando .marca-mes { display: inline-grid; }
+  .mes.elegido .marca-mes { background: var(--acento); border-color: var(--acento); color: #fff; }
+  body.seleccionando main { padding-bottom: 104px; }
+  body.seleccionando #aviso { bottom: 92px; }
+  #seleccion { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%);
+               bottom: max(16px, env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 4px;
+               background: var(--panel2); border: 1px solid var(--borde); border-radius: 14px; padding: 6px;
+               box-shadow: 0 10px 30px rgba(0,0,0,.55); width: max-content; max-width: calc(100% - 16px); }
+  #seleccion[hidden], #menu-descarga[hidden], .sel-boton[hidden], #v-compartir[hidden] { display: none; }
+  #sel-cuenta { padding: 0 8px; min-width: 0; flex: 1; line-height: 1.25; }
+  #sel-n, #sel-detalle { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sel-detalle { color: var(--tenue); font-size: .8rem; }
+  #sel-detalle:empty { display: none; }
+  .sel-boton { background: none; border: 0; color: var(--texto); padding: 8px 10px; border-radius: 10px;
+               cursor: pointer; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .sel-boton:hover:not(:disabled) { background: rgba(255,255,255,.08); }
+  .sel-boton.principal { background: var(--acento); color: #fff; }
+  .sel-boton.principal:hover:not(:disabled) { background: #7a59ff; }
+  .sel-boton:disabled { opacity: .4; cursor: default; }
+  .sel-boton.listo, #v-compartir.listo { animation: latido .8s ease-in-out infinite alternate; }
+  @keyframes latido { to { box-shadow: 0 0 0 5px rgba(139,108,255,.5); } }
+  .sel-menu-caja { position: relative; }
+  #menu-descarga { position: absolute; right: 0; bottom: calc(100% + 12px); display: grid; gap: 2px;
+                   background: var(--panel2); border: 1px solid var(--borde); border-radius: 12px; padding: 6px;
+                   width: max-content; max-width: min(300px, calc(100vw - 32px));
+                   box-shadow: 0 10px 30px rgba(0,0,0,.55); }
+  #menu-descarga button { background: none; border: 0; text-align: left; padding: 8px 10px; border-radius: 8px;
+                          cursor: pointer; }
+  #menu-descarga button:hover:not(:disabled), #menu-descarga button:focus-visible { background: rgba(255,255,255,.08); }
+  #menu-descarga button:disabled { opacity: .45; cursor: default; }
+  #menu-descarga small { display: block; color: var(--tenue); font-size: .8rem; }
+  @media (max-width: 560px) {
+    #seleccion { left: 8px; right: 8px; transform: none; width: auto; max-width: none; }
+    .sel-boton span { display: none; }     /* solo los iconos; el texto, en el título */
+  }
 </style>
 </head>
 <body>
@@ -175,6 +229,8 @@
   <button id="btn-whatsapp" class="chip" aria-pressed="false"
           title="El contenido de WhatsApp va aparte: no se mezcla con la línea de tiempo">WhatsApp</button>
   <button id="btn-ocultar" class="chip" aria-pressed="false">Ocultar capturas</button>
+  <button id="btn-seleccionar" class="chip" aria-pressed="false"
+          title="Elegir varias para descargarlas o compartirlas (en el móvil, también manteniendo pulsada una foto)">Seleccionar</button>
   <a id="btn-limpiar" class="chip" href="limpiar.html" hidden
      title="Revisar las fotos repetidas grupo a grupo y mover a la papelera las copias peores">Limpiar repetidas</a>
   <select id="anio" aria-label="Año"><option value="">Todos los años</option></select>
@@ -200,6 +256,7 @@
       <button id="v-info" title="Información (I)" aria-label="Información"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg></button>
       <button id="v-pase" title="Presentación (P)" aria-label="Presentación"><svg viewBox="0 0 24 24"><path id="v-pase-icono" d="M8 5.5l11 6.5-11 6.5z"/></svg></button>
       <button id="v-completa" title="Pantalla completa (F)" aria-label="Pantalla completa"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button id="v-compartir" title="Compartir (WhatsApp, Telegram…)" aria-label="Compartir" hidden><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5"/></svg></button>
       <a id="v-descargar" title="Descargar" aria-label="Descargar" download><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>
       <button id="v-cerrar" title="Cerrar (Esc)" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
@@ -217,6 +274,20 @@
   </div>
 </div>
 <div id="aviso" role="status"></div>
+
+<div id="seleccion" hidden role="toolbar" aria-label="Selección">
+  <button id="sel-salir" class="sel-boton" title="Salir de la selección (Esc)" aria-label="Salir de la selección"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <div id="sel-cuenta" aria-live="polite"><span id="sel-n"></span><span id="sel-detalle"></span></div>
+  <button id="sel-todas" class="sel-boton"></button>
+  <button id="sel-compartir" class="sel-boton" title="Compartir (WhatsApp, Telegram…)" hidden><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.5M8.2 13.2l7.6 4.5"/></svg><span>Compartir</span></button>
+  <div class="sel-menu-caja">
+    <button id="sel-descargar" class="sel-boton" title="Descargar" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-descarga"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Descargar</span></button>
+    <div id="menu-descarga" role="menu" hidden>
+      <button role="menuitem" data-modo="zip">Todo en un .zip<small id="menu-zip"></small></button>
+      <button role="menuitem" data-modo="sueltas">Una a una<small id="menu-sueltas"></small></button>
+    </div>
+  </div>
+</div>
 
 <script>
 'use strict';
@@ -241,12 +312,16 @@ const estado = {
   favs: new Set(), favsEnServidor: false,
   nombresCaras: {},             // grupo de caras -> nombre (se edita desde el visor)
   indice: 0, pase: false, empujado: false,
+  seleccionando: false,         // modo selección: tocar una foto la elige en vez de abrirla
+  elegidas: new Set(),          // src de lo elegido (sigue elegido aunque los filtros lo oculten)
+  ultima: -1,                   // índice de la última elegida (Mayús+clic elige el tramo)
 };
 
 /* ---------- Utilidades ---------- */
 const ICONO_AUDIO = '<svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>';
 const ICONO_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5l11 6.5-11 6.5z"/></svg>';
 const ICONO_ESTRELLA = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+const ICONO_MARCA = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 const fmtMes = new Intl.DateTimeFormat('es', { month: 'long', year: 'numeric' });
 const fmtLargo = new Intl.DateTimeFormat('es', { dateStyle: 'full', timeStyle: 'short' });
 const fmtCorto = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
@@ -441,7 +516,9 @@ function aplicar() {
   const total = enAmbito().length, n = estado.filtrados.length;   // WhatsApp no cuenta fuera de su vista
   $('contador').textContent = n === total ? `${fmtNum.format(total)} elementos`
                                           : `${fmtNum.format(n)} de ${fmtNum.format(total)}`;
+  estado.ultima = -1;           // los índices han cambiado
   reiniciarRejilla();
+  pintarSeleccion();
 }
 
 $('busqueda').addEventListener('input', () => { clearTimeout(aplicar.t); aplicar.t = setTimeout(aplicar, 150); });
@@ -487,7 +564,8 @@ function reiniciarRejilla() {
 
 function crearTarjeta(it, i) {
   const fig = document.createElement('figure');
-  fig.className = 'item' + (estado.favs.has(it.src) ? ' fav' : '');
+  fig.className = 'item' + (estado.favs.has(it.src) ? ' fav' : '') +
+                  (estado.elegidas.has(it.src) ? ' elegida' : '');
   fig.style.setProperty('--ar', proporcion(it));
   fig.dataset.indice = i;
   fig.tabIndex = 0;
@@ -512,7 +590,8 @@ function crearTarjeta(it, i) {
   const estrella = document.createElement('button');
   estrella.className = 'estrella'; estrella.innerHTML = ICONO_ESTRELLA;
   estrella.setAttribute('aria-label', 'Favorito'); estrella.tabIndex = -1;
-  fig.append(estrella);
+  const marca = document.createElement('span'); marca.className = 'marca'; marca.innerHTML = ICONO_MARCA;
+  fig.append(estrella, marca);
   return fig;
 }
 
@@ -522,10 +601,14 @@ function pintarLote() {
     const it = estado.filtrados[i];
     const mes = it.fecha.slice(0, 7);
     if (mes !== mesActual) {
-      const sec = document.createElement('section'); sec.className = 'mes';
+      const sec = document.createElement('section'); sec.className = 'mes'; sec.dataset.mes = mes;
       const h2 = document.createElement('h2');
       const [a, m] = mes.split('-').map(Number);
       h2.textContent = a ? mayuscula(fmtMes.format(new Date(a, m - 1, 1))) : 'Sin fecha';
+      const marca = document.createElement('button'); marca.className = 'marca-mes';
+      marca.innerHTML = ICONO_MARCA; marca.title = 'Elegir todo el mes';
+      marca.setAttribute('aria-label', `Elegir todo ${h2.textContent}`);
+      h2.prepend(marca);
       const c = document.createElement('span'); c.textContent = fmtNum.format(cuentaMeses[mes]); h2.append(c);
       filaActual = document.createElement('div'); filaActual.className = 'fila';
       sec.append(h2, filaActual); rejilla.append(sec);
@@ -534,6 +617,7 @@ function pintarLote() {
     filaActual.append(crearTarjeta(it, i));
   }
   pintados = fin;
+  pintarMarcasMes();
 }
 
 function rellenar() {
@@ -547,13 +631,49 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--alto-barr
   .observe($('barra'));
 
 rejilla.addEventListener('click', e => {
+  if (trasPulsacion) { trasPulsacion = false; return; }     // ya la ha elegido la pulsación larga
+  const mes = e.target.closest('.marca-mes');
+  if (mes) return elegirMes(mes.closest('.mes').dataset.mes);
   const fig = e.target.closest('.item'); if (!fig) return;
   const i = +fig.dataset.indice;
-  if (e.target.closest('.estrella')) alternarFavorito(i); else abrirVisor(i);
+  if (estado.seleccionando || e.ctrlKey || e.metaKey || e.shiftKey) {
+    empezarSeleccion();
+    elegir(i, e.shiftKey);
+  } else if (e.target.closest('.estrella')) alternarFavorito(i);
+  else abrirVisor(i);
 });
 rejilla.addEventListener('keydown', e => {
+  const fig = e.target.closest('.item'); if (!fig) return;
+  if (estado.seleccionando && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    elegir(+fig.dataset.indice, e.shiftKey);
+  } else if (e.key === 'Enter') abrirVisor(+fig.dataset.indice);
+});
+
+/* Mantener pulsada una foto (pantallas táctiles) empieza a seleccionar, como en el móvil */
+const PULSACION_MS = 450;
+let pulsacion = null, trasPulsacion = false;
+function soltarPulsacion() { if (pulsacion) clearTimeout(pulsacion.t); pulsacion = null; }
+rejilla.addEventListener('pointerdown', e => {
+  trasPulsacion = false;
+  soltarPulsacion();
   const fig = e.target.closest('.item');
-  if (fig && e.key === 'Enter') abrirVisor(+fig.dataset.indice);
+  if (!fig || e.pointerType === 'mouse' || !e.isPrimary) return;
+  pulsacion = { x: e.clientX, y: e.clientY, t: setTimeout(() => {
+    pulsacion = null; trasPulsacion = true;
+    empezarSeleccion();
+    elegir(+fig.dataset.indice);
+    // Chrome no deja vibrar hasta el primer toque completo en la página (y lo dice en la consola)
+    if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(15);
+  }, PULSACION_MS) };
+});
+rejilla.addEventListener('pointermove', e => {
+  if (pulsacion && Math.hypot(e.clientX - pulsacion.x, e.clientY - pulsacion.y) > 10) soltarPulsacion();
+});
+['pointerup', 'pointercancel'].forEach(t => rejilla.addEventListener(t, soltarPulsacion));
+// Sin el menú del navegador («Descargar imagen»…) al mantener pulsado
+rejilla.addEventListener('contextmenu', e => {
+  if ((pulsacion || trasPulsacion) && e.target.closest('.item')) e.preventDefault();
 });
 
 /* ---------- Etiquetas ---------- */
@@ -750,6 +870,332 @@ function alternarFavorito(i) {
   guardarFavoritos();
 }
 
+/* ---------- Selección: elegir varias ---------- */
+const archivoDe = it => it.src.split('/').pop();
+/* Lo elegido, de más antiguo a más reciente (como se leerían en un chat) */
+function elegidas() { return estado.items.filter(it => estado.elegidas.has(it.src)).reverse(); }
+
+function empezarSeleccion() {
+  if (estado.seleccionando) return;
+  estado.seleccionando = true;
+  document.body.classList.add('seleccionando');
+  $('btn-seleccionar').classList.add('activo');
+  $('btn-seleccionar').setAttribute('aria-pressed', 'true');
+  $('seleccion').hidden = false;
+  pintarSeleccion();
+}
+
+function salirSeleccion() {
+  if (!estado.seleccionando) return;
+  estado.seleccionando = false; estado.elegidas.clear(); estado.ultima = -1;
+  olvidarEnvio();
+  cerrarMenuDescarga();
+  document.body.classList.remove('seleccionando');
+  $('btn-seleccionar').classList.remove('activo');
+  $('btn-seleccionar').setAttribute('aria-pressed', 'false');
+  $('seleccion').hidden = true;
+  rejilla.querySelectorAll('.item.elegida').forEach(f => f.classList.remove('elegida'));
+  rejilla.querySelectorAll('.mes.elegido').forEach(s => s.classList.remove('elegido'));
+}
+
+/* Elige o deja de elegir la del índice `i`; con `tramo`, todas desde la última elegida */
+function elegir(i, tramo = false) {
+  const it = estado.filtrados[i]; if (!it) return;
+  if (tramo && estado.ultima >= 0 && estado.ultima !== i) {
+    const [a, b] = estado.ultima < i ? [estado.ultima, i] : [i, estado.ultima];
+    for (let k = a; k <= b; k++) estado.elegidas.add(estado.filtrados[k].src);
+    refrescarMarcas();
+  } else {
+    const si = !estado.elegidas.has(it.src);
+    si ? estado.elegidas.add(it.src) : estado.elegidas.delete(it.src);
+    const fig = rejilla.querySelector(`.item[data-indice="${i}"]`);
+    if (fig) fig.classList.toggle('elegida', si);
+  }
+  estado.ultima = i;
+  cambioSeleccion();
+}
+
+function elegirMes(mes) {
+  const delMes = estado.filtrados.filter(it => it.fecha.slice(0, 7) === mes);
+  const todas = delMes.every(it => estado.elegidas.has(it.src));
+  delMes.forEach(it => todas ? estado.elegidas.delete(it.src) : estado.elegidas.add(it.src));
+  refrescarMarcas();
+  cambioSeleccion();
+}
+
+function cambioSeleccion() { olvidarEnvio(); pintarSeleccion(); }
+
+function refrescarMarcas() {
+  rejilla.querySelectorAll('.item').forEach(fig =>
+    fig.classList.toggle('elegida', estado.elegidas.has(estado.filtrados[+fig.dataset.indice].src)));
+}
+
+function pintarMarcasMes() {
+  if (!estado.seleccionando) return;
+  const elegidasMes = {};
+  estado.filtrados.forEach(it => {
+    if (estado.elegidas.has(it.src)) { const m = it.fecha.slice(0, 7); elegidasMes[m] = (elegidasMes[m] || 0) + 1; }
+  });
+  rejilla.querySelectorAll('.mes').forEach(sec =>
+    sec.classList.toggle('elegido', elegidasMes[sec.dataset.mes] === cuentaMeses[sec.dataset.mes]));
+}
+
+function pintarSeleccion() {
+  if (!estado.seleccionando) return;
+  let n = 0, bytes = 0, enVista = 0;
+  estado.items.forEach(it => { if (estado.elegidas.has(it.src)) { n++; bytes += it.bytes || 0; } });
+  estado.filtrados.forEach(it => { if (estado.elegidas.has(it.src)) enVista++; });
+  $('sel-n').textContent = n ? `${fmtNum.format(n)} ${n === 1 ? 'elegido' : 'elegidos'}` : 'Elige fotos';
+  const detalle = [];
+  if (envio.preparando) detalle.push(envio.progreso);
+  else if (envio.archivos && (envio.listo || envio.actual)) detalle.push(`${textoTanda()}: toca Compartir`);
+  else {
+    if (bytes) detalle.push(tamano(bytes));
+    if (n > enVista) detalle.push(`${fmtNum.format(n - enVista)} no se ven con estos filtros`);
+  }
+  $('sel-detalle').textContent = detalle.join(' · ');
+  const todas = estado.filtrados.length > 0 && enVista === estado.filtrados.length;
+  $('sel-todas').textContent = todas ? 'Ninguna' : 'Todas';
+  $('sel-todas').title = todas ? 'Dejar de elegir todo' : 'Elegir todo lo que se ve';
+  $('sel-todas').dataset.todas = todas ? '1' : '';
+  $('sel-descargar').disabled = !n;
+  $('sel-compartir').disabled = !n || !!envio.preparando;
+  pintarMarcasMes();
+}
+
+$('btn-seleccionar').addEventListener('click', () => estado.seleccionando ? salirSeleccion() : empezarSeleccion());
+$('sel-salir').addEventListener('click', salirSeleccion);
+$('sel-todas').addEventListener('click', () => {
+  if ($('sel-todas').dataset.todas) estado.elegidas.clear();
+  else estado.filtrados.forEach(it => estado.elegidas.add(it.src));
+  refrescarMarcas();
+  cambioSeleccion();
+});
+
+/* ---------- Descargar lo elegido: un .zip (lo prepara el servidor) o una a una ---------- */
+const MAX_SUELTAS = 50;          // más que esto, una a una no tiene sentido: el .zip
+
+function bajar(href, nombre) {
+  const a = document.createElement('a'); a.href = href; a.download = nombre || '';
+  document.body.append(a); a.click(); a.remove();
+}
+const esperar = ms => new Promise(listo => setTimeout(listo, ms));
+
+async function descargarSueltas(lista) {
+  if (lista.length > 1) avisar(`Descargando ${fmtNum.format(lista.length)} archivos uno a uno…`);
+  for (let k = 0; k < lista.length; k++) {
+    if (k) await esperar(400);   // todas de golpe, el navegador se salta algunas
+    bajar(ruta(lista[k].src), archivoDe(lista[k]));
+  }
+}
+
+/* «Galería 2024-05-12 a 2024-06-01 (12)»: el servidor le quita lo que Windows no admite */
+function nombreZip(lista) {
+  const dias = lista.map(it => it.fecha.slice(0, 10)).filter(d => /^\d{4}-\d\d-\d\d$/.test(d)).sort();
+  const cuando = !dias.length ? '' : dias[0] === dias[dias.length - 1] ? ` ${dias[0]}`
+                                                                      : ` ${dias[0]} a ${dias[dias.length - 1]}`;
+  return `${estado.titulo || 'Galería'}${cuando} (${lista.length})`;
+}
+
+async function descargarZip(lista) {
+  let r, d = {};
+  try {
+    r = await fetch('api/descarga', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ srcs: lista.map(it => it.src), nombre: nombreZip(lista) }) });
+    d = await r.json().catch(() => ({}));
+  } catch (_) {
+    return avisar('No se pudo preparar la descarga: ¿sigue abierta la galería?');
+  }
+  if (!r.ok) {
+    if (d.error) return avisar('No se pudo preparar la descarga: ' + d.error);
+    avisar('Para descargarlas en un .zip, abre la galería con «python -m exportador galeria … --servir». ' +
+           'Ahora se descargan una a una.');
+    return descargarSueltas(lista.slice(0, MAX_SUELTAS));
+  }
+  avisar(d.faltan ? `${fmtNum.format(d.faltan)} ya no están en la biblioteca; el .zip lleva las otras ${fmtNum.format(d.archivos)}.`
+                  : `Descargando ${d.nombre} (${tamano(d.bytes)})`);
+  bajar(d.url, d.nombre);
+}
+
+function descargar(modo) {
+  cerrarMenuDescarga();
+  const lista = elegidas(); if (!lista.length) return;
+  if (lista.length === 1 || modo === 'sueltas') descargarSueltas(lista.slice(0, MAX_SUELTAS));
+  else descargarZip(lista);
+}
+
+function cerrarMenuDescarga() {
+  $('menu-descarga').hidden = true;
+  $('sel-descargar').setAttribute('aria-expanded', 'false');
+}
+
+$('sel-descargar').addEventListener('click', () => {
+  const lista = elegidas();
+  if (lista.length === 1) return descargar('sueltas');
+  const menu = $('menu-descarga');
+  if (!menu.hidden) return cerrarMenuDescarga();
+  const bytes = lista.reduce((s, it) => s + (it.bytes || 0), 0);
+  $('menu-zip').textContent = `${fmtNum.format(lista.length)} archivos · ${tamano(bytes)}`;
+  const muchas = lista.length > MAX_SUELTAS;
+  menu.querySelector('[data-modo="sueltas"]').disabled = muchas;
+  $('menu-sueltas').textContent = muchas ? `Solo hasta ${MAX_SUELTAS}: para más, el .zip`
+                                         : 'El navegador puede pedir permiso para descargar varias';
+  menu.hidden = false;
+  $('sel-descargar').setAttribute('aria-expanded', 'true');
+  menu.querySelector('button').focus();
+});
+$('menu-descarga').addEventListener('click', e => {
+  const b = e.target.closest('[data-modo]'); if (b && !b.disabled) descargar(b.dataset.modo);
+});
+document.addEventListener('click', e => { if (!e.target.closest('.sel-menu-caja')) cerrarMenuDescarga(); });
+
+/* ---------- Compartir (WhatsApp, Telegram…): la hoja de compartir del sistema ----------
+   Solo con candado (HTTPS) o en el propio equipo, y Chrome deja 10 archivos y 50 MB por vez
+   (sin avisar antes: falla al compartir), y solo ciertos tipos. Así que se comparte por
+   tandas: cada una se carga en memoria y se comparte con un toque; la siguiente se va
+   cargando mientras tanto. Si cargarla tarda, el navegador ya no deja compartir con ese
+   toque (lo exige reciente) y se pide otro. */
+const COMPARTIR_MAX = 10, COMPARTIR_BYTES = 50 * 1024 * 1024;
+const TIPOS_COMPARTIR = {   // los que acepta Chrome (extensión y tipo tienen que estar en su lista)
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', png: 'image/png', gif: 'image/gif',
+  webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff',
+  mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mpeg: 'video/mpeg', mpg: 'video/mpeg',
+  ogv: 'video/ogg', mp3: 'audio/mpeg', m4a: 'audio/x-m4a', ogg: 'audio/ogg', oga: 'audio/ogg',
+  opus: 'audio/ogg', wav: 'audio/wav', weba: 'audio/webm', flac: 'audio/flac',
+};
+const puedeCompartir = (() => {   // con archivos: solo con candado, y no en todos los navegadores
+  try { return !!(navigator.share && navigator.canShare &&
+                  navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })); }
+  catch (_) { return false; }
+})();
+const MENSAJE_SIN_CANDADO = 'Para compartir desde el móvil, la galería tiene que ir con candado: ' +
+  'en el panel, «Ver en otros equipos» con HTTPS (o «galeria --servir --red --https»). Mientras, puedes descargarlas.';
+const envio = { clave: '', tandas: [], actual: 0, archivos: null, listo: false, preparando: null, progreso: '' };
+
+/* Nombre y tipo con los que se comparte, o null si el navegador no lo deja */
+function paraCompartir(it) {
+  const nombre = archivoDe(it), punto = nombre.lastIndexOf('.');
+  const ext = punto > 0 ? nombre.slice(punto + 1).toLowerCase() : '';
+  // .mov no está en la lista, pero es el mismo formato que .mp4 (H.264/HEVC): se comparte como tal
+  if (ext === 'mov') return { nombre: nombre.slice(0, punto) + '.mp4', tipo: 'video/mp4' };
+  return TIPOS_COMPARTIR[ext] ? { nombre, tipo: TIPOS_COMPARTIR[ext] } : null;
+}
+
+function planificarTandas(lista) {
+  const tandas = [], fuera = [];
+  let tanda = [], bytes = 0;
+  for (const it of lista) {
+    const b = it.bytes || 0;
+    if (!paraCompartir(it) || b > COMPARTIR_BYTES) { fuera.push(it); continue; }
+    if (tanda.length && (tanda.length >= COMPARTIR_MAX || bytes + b > COMPARTIR_BYTES)) {
+      tandas.push(tanda); tanda = []; bytes = 0;
+    }
+    tanda.push(it); bytes += b;
+  }
+  if (tanda.length) tandas.push(tanda);
+  return { tandas, fuera };
+}
+
+function olvidarEnvio() {
+  if (envio.preparando) envio.preparando.abort();
+  Object.assign(envio, { clave: '', tandas: [], actual: 0, archivos: null, listo: false, preparando: null });
+  pintarCompartir();
+}
+
+function textoTanda() {
+  const antes = envio.tandas.slice(0, envio.actual).reduce((s, t) => s + t.length, 0);
+  const total = envio.tandas.reduce((s, t) => s + t.length, 0), n = envio.tandas[envio.actual].length;
+  if (envio.tandas.length === 1) return n === 1 ? 'Lista' : `Listas las ${n}`;
+  return `Listas ${antes + 1}–${antes + n} de ${fmtNum.format(total)}`;
+}
+
+function pintarCompartir() {
+  const listo = !!envio.archivos && !envio.preparando && (envio.listo || envio.actual > 0);
+  $('sel-compartir').classList.toggle('listo', listo);
+  $('v-compartir').classList.toggle('listo', listo);
+  pintarSeleccion();
+}
+
+async function compartir(lista) {
+  if (!lista.length) return;
+  if (!puedeCompartir) {
+    return avisar(window.isSecureContext ? 'Este navegador no sabe compartir archivos: descárgalos.' : MENSAJE_SIN_CANDADO);
+  }
+  const clave = lista.map(it => it.src).join('\n');
+  if (envio.clave !== clave) {          // otra cosa que compartir: se planifica de cero
+    olvidarEnvio();
+    const { tandas, fuera } = planificarTandas(lista);
+    if (fuera.length) {
+      avisar(`${fuera.length === 1 ? 'Una no se puede' : fmtNum.format(fuera.length) + ' no se pueden'} compartir ` +
+             'desde el navegador (más de 50 MB o un tipo que no admite): descárgala' + (fuera.length > 1 ? 's' : '') +
+             (tandas.length ? '. Se comparten las demás.' : '.'));
+    } else if (tandas.length > 1) {
+      avisar(`El navegador deja compartir de 10 en 10 (y 50 MB): serán ${tandas.length} veces.`);
+    }
+    if (!tandas.length) return;
+    Object.assign(envio, { clave, tandas });
+  }
+  if (envio.preparando) return;
+  if (envio.archivos) return enviarTanda(true);   // ya cargada: se comparte con este mismo toque
+  await prepararTanda();
+  if (envio.archivos) enviarTanda(false);
+}
+
+async function prepararTanda() {
+  const tanda = envio.tandas[envio.actual], control = new AbortController();
+  let hechos = 0;
+  envio.preparando = control;
+  envio.progreso = tanda.length > 1 ? `Preparando 0 de ${tanda.length}…` : 'Preparando…';
+  if (!estado.seleccionando) avisar('Preparando para compartir…');
+  pintarCompartir();
+  try {
+    const archivos = await Promise.all(tanda.map(async it => {
+      const r = await fetch(ruta(it.src), { signal: control.signal });
+      if (!r.ok) throw new Error(`${archivoDe(it)} (${r.status})`);
+      const { nombre, tipo } = paraCompartir(it);
+      const archivo = new File([await r.blob()], nombre, { type: tipo, lastModified: +fecha(it) || Date.now() });
+      if (tanda.length > 1) { envio.progreso = `Preparando ${++hechos} de ${tanda.length}…`; pintarSeleccion(); }
+      return archivo;
+    }));
+    if (envio.preparando === control) envio.archivos = archivos;
+  } catch (e) {
+    if (e.name !== 'AbortError') avisar('No se pudo preparar para compartir: ' + e.message);
+  } finally {
+    if (envio.preparando === control) { envio.preparando = null; pintarCompartir(); }
+  }
+}
+
+/* `inmediato`: con el toque recién hecho; si aun así no deja, no es por el toque */
+async function enviarTanda(inmediato) {
+  try {
+    await navigator.share({ files: envio.archivos });
+  } catch (e) {
+    if (e.name === 'AbortError') return;          // cerró la hoja sin elegir: sigue lista
+    if (e.name === 'NotAllowedError' && !inmediato) {
+      envio.listo = true; pintarCompartir();
+      return avisar('Listo: toca «Compartir» otra vez para enviarlas.');
+    }
+    olvidarEnvio();
+    return avisar('El navegador no deja compartir estos archivos (' + e.message + '): descárgalos.');
+  }
+  const total = envio.tandas.reduce((s, t) => s + t.length, 0);
+  const hechas = envio.tandas.slice(0, envio.actual + 1).reduce((s, t) => s + t.length, 0);
+  Object.assign(envio, { actual: envio.actual + 1, archivos: null, listo: false });
+  if (envio.actual >= envio.tandas.length) {
+    olvidarEnvio();
+    return avisar(total === 1 ? 'Compartida' : `Compartidas las ${fmtNum.format(total)}`);
+  }
+  avisar(`Enviadas ${fmtNum.format(hechas)} de ${fmtNum.format(total)}. Toca «Compartir» para las siguientes.`);
+  prepararTanda();                // la siguiente se carga mientras tanto
+}
+
+if (puedeCompartir || (!window.isSecureContext && matchMedia('(pointer: coarse)').matches)) {
+  $('sel-compartir').hidden = $('v-compartir').hidden = false;   // sin candado, explica cómo tenerlo
+  $('sel-compartir').classList.add('principal');
+} else $('sel-descargar').classList.add('principal');
+$('sel-compartir').addEventListener('click', () => compartir(elegidas()));
+$('v-compartir').addEventListener('click', () => compartir([actual()]));
+
 /* ---------- Visor ---------- */
 const visor = $('visor'), medio = $('v-medio');
 let tPase;
@@ -795,6 +1241,7 @@ function mostrar() {
   $('v-nombre').textContent = it.nombre;
   $('v-fecha').textContent = `${isNaN(f) ? it.fecha : fmtCorto.format(f)} · ${estado.indice + 1} de ${fmtNum.format(estado.filtrados.length)}`;
   $('v-fav').classList.toggle('activo', estado.favs.has(it.src));
+  if (envio.clave && envio.clave !== it.src && !estado.seleccionando) olvidarEnvio();   // era otra foto
   $('v-descargar').href = ruta(it.src);
   $('v-descargar').setAttribute('download', it.src.split('/').pop());
   const otras = (gruposParecidas.get(it.parecidas) || []).length - 1;
@@ -969,6 +1416,8 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (visor.hidden) {
     if (e.key === '/' && document.activeElement !== $('busqueda')) { e.preventDefault(); $('busqueda').focus(); }
+    else if (e.key === 'Escape' && !$('menu-descarga').hidden) { cerrarMenuDescarga(); $('sel-descargar').focus(); }
+    else if (e.key === 'Escape' && estado.seleccionando && document.activeElement !== $('busqueda')) salirSeleccion();
     return;
   }
   const tecla = e.key.toLowerCase();
