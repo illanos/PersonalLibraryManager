@@ -26,10 +26,11 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `metadatos.py` | Metadatos de fotos: lectura (para buscar y filtrar) y conservación al exportar | `media_utils` | `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `takeout` | `test_fotos`, `test_fusion_metadatos`, `test_takeout` |
 | `panel.py` | Panel web local: configurar las opciones, lanzar y seguir el progreso | `certificados`, `cli`, `descargas`, `media_utils`, `servidor` | `cli` | `test_panel` |
 | `reorganizar.py` | Reorganiza una biblioteca ya importada, solo cuando se pide explícitamente | `caras`, `catalogo`, `clasificacion`, `galeria`, `media_utils` | `cli` | `test_whatsapp` |
-| `servidor.py` | Servidor HTTP local de la galería | `caras`, `certificados`, `limpieza`, `media_utils` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
+| `servidor.py` | Servidor HTTP local de la galería | `caras`, `certificados`, `limpieza`, `media_utils`, `zip_seleccion` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
 | `similares.py` | Fotos casi idénticas: hash perceptual (dHash) y agrupación de parecidas | — | `fotos`, `fusionar`, `galeria`, `limpieza` | `test_fusionar`, `test_similares` |
 | `takeout.py` | Google Fotos (Google Takeout): empareja cada foto y vídeo con su JSON de metadatos | `media_utils`, `metadatos` | `cli` | `test_takeout` |
 | `videos.py` | Tratamiento de vídeos: fecha de grabación, organización Año/Mes y recodificación | `catalogo`, `clasificacion`, `danados`, `media_utils` | `audio`, `cli`, `fusion_metadatos`, `fusionar`, `galeria`, `limpieza` | `test_danados`, `test_fechas`, `test_fusionar`, `test_takeout`, `test_videos`, `test_videos_hw` |
+| `zip_seleccion.py` | ZIP con lo seleccionado en la galería, escrito al vuelo | — | `servidor` | `test_zip_seleccion` |
 
 Otros archivos del paquete: `plantillas/certificado.html`, `plantillas/galeria.html`, `plantillas/limpiar.html`, `plantillas/panel.html`.
 
@@ -266,7 +267,7 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `class SoloLocal` — Comprobaciones comunes a los servidores locales (galería y panel)
 - `class ManejadorGaleria`
 - `class ServidorLocal`
-  - `.anotar_equipo`, `.finish_request`
+  - `.guardar_descarga`, `.descarga`, `.anotar_equipo`, `.finish_request`
 - `ligar_local()` — Servidor ligado a `direccion` (127.0.0.1) en el primer puerto libre desde `puerto`
 - `crear_servidor()` — Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`
 - `servir()`
@@ -314,3 +315,11 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `detener_ffmpeg()`
 - `ejecutar_ffmpeg()` — Ejecuta FFmpeg mostrando el porcentaje (si hay etiqueta)
 - `procesar_videos()` — Recodifica y organiza
+
+### `zip_seleccion.py`
+
+- `nombres_unicos()` — Nombre de cada archivo dentro del ZIP: sin carpetas y sin repetirse (sin distinguir mayúsculas, como Windows): IMG_0001.jpg, IMG_0001 (2).jpg…
+- `nombre_descarga()` — Nombre del .zip a partir del que propone la página, sin nada que Windows no admita
+- `cabecera_disposicion()` — `Content-Disposition` para descargar `nombre` (ya limpio, ver `nombre_descarga`): en ASCII para los navegadores antiguos y en UTF-8 para los demás
+- `class Zip` — Un ZIP por mandar: qué archivos lleva, cómo se llaman dentro y cuánto ocupará
+  - `.vigente`, `.escribir`

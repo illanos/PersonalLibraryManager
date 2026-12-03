@@ -20,6 +20,10 @@ Sobre el servidor estático de Python añade lo que una galería necesita:
   - HTTPS (`https=True`, `--red --https`), con la CA propia de certificados.py: HTTP y
     HTTPS por el mismo puerto (una conexión TLS empieza por 0x16). A los demás equipos se
     les manda a https://, salvo la página que explica cómo instalar el certificado.
+  - Descargar de una vez lo seleccionado en la galería: `POST /api/descarga` con las rutas
+    da una dirección secreta (`/api/descarga/<id>`, vale una hora) que manda un ZIP escrito
+    al vuelo (zip_seleccion.py). Solo entra lo que se podría abrir suelto: lo mismo desde
+    este equipo que desde los demás.
 """
 
 import functools
@@ -33,18 +37,23 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .media_utils import CARPETA_GALERIA, CARPETA_INTERNA
 
 RUTA_API_FAVORITOS = "/api/favoritos"
 RUTA_API_CARAS = "/api/caras"        # nombres de los grupos de caras: {grupo: nombre}
 RUTA_API_LIMPIEZA = "/api/limpieza/"
+RUTA_API_DESCARGA = "/api/descarga"  # POST {srcs, nombre} -> {url}; GET <url>: el ZIP
+MAX_ARCHIVOS_DESCARGA = 20000
+DURACION_DESCARGA = 3600             # segundos que vale la dirección de una descarga
+MAX_DESCARGAS = 20                   # pendientes a la vez (se olvidan las más antiguas)
 RUTA_LIMPIAR = "/limpiar.html"
 PLANTILLA_LIMPIAR = Path(__file__).with_name("plantillas") / "limpiar.html"
 # Con HTTPS: cómo instalar el certificado de casa, y el certificado (se pueden abrir sin cifrar)
@@ -191,7 +200,8 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         pass
 
     def end_headers(self):
-        self.send_header("Accept-Ranges", "bytes")
+        if not self._es_descarga():                # el ZIP se manda siempre entero
+            self.send_header("Accept-Ranges", "bytes")
         # En modo red la clave va en la dirección: que no salga hacia otras webs
         self.send_header("Referrer-Policy", "same-origin")
         if self._ruta_peticion().endswith((".html", ".json")):
@@ -243,9 +253,13 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         if ruta == RUTA_LIMPIAR or ruta.startswith(RUTA_API_LIMPIEZA):
             return "Limpiar repetidas solo se puede usar en el equipo de la biblioteca"
         if not certificado and ruta not in (RUTA_API_FAVORITOS, RUTA_API_CARAS) \
-                and not self._archivo_compartible():
+                and not self._es_descarga() and not self._archivo_compartible():
             return "No disponible desde otros equipos"
         return None
+
+    def _es_descarga(self) -> bool:
+        ruta = self._ruta_peticion()
+        return ruta == RUTA_API_DESCARGA or ruta.startswith(RUTA_API_DESCARGA + "/")
 
     def _a_https(self):
         """La misma dirección, cifrada (el Host ya se ha comprobado: es una IP de casa)."""
@@ -278,14 +292,16 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return True
         return False
 
-    def _archivo_compartible(self) -> bool:
+    def _archivo_compartible(self, ruta_url: str = None) -> bool:
         """Lo que puede leer otro equipo: nada oculto (`.exportador`…), ni bases de datos,
-        ni listados de carpetas, ni nada fuera de la biblioteca (enlaces, nombres cortos)."""
-        decodificada = unquote(self._ruta_peticion())
+        ni listados de carpetas, ni nada fuera de la biblioteca (enlaces, nombres cortos).
+        `ruta_url`: otra ruta que la de la petición (los archivos de una descarga)."""
+        ruta_url = self.path if ruta_url is None else ruta_url
+        decodificada = unquote(urlsplit(ruta_url).path)
         if any(c in decodificada for c in ":\\\0"):   # flujos NTFS, rutas de Windows
             return False
         raiz = os.path.realpath(self.directory)
-        ruta = os.path.realpath(self.translate_path(self.path))   # deshace enlaces y 8.3
+        ruta = os.path.realpath(self.translate_path(ruta_url))   # deshace enlaces y 8.3
         try:
             relativa = os.path.relpath(ruta, raiz)
         except ValueError:                                         # otra unidad
@@ -316,6 +332,8 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return self._servir_texto(PLANTILLA_LIMPIAR.read_bytes(), "text/html; charset=utf-8")
         if self._ruta_peticion().startswith(RUTA_API_LIMPIEZA):
             return self._limpieza_get(self._ruta_peticion()[len(RUTA_API_LIMPIEZA):])
+        if self._ruta_peticion().startswith(RUTA_API_DESCARGA + "/"):
+            return self._servir_descarga(self._ruta_peticion()[len(RUTA_API_DESCARGA) + 1:])
         if self.server.ca_der and self._ruta_peticion() == RUTA_CA:
             return self._servir_texto(self.server.ca_der, "application/x-x509-ca-cert",
                                       'attachment; filename="exportador-ca.crt"')
@@ -397,7 +415,7 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
                 return self.send_error(HTTPStatus.NOT_FOUND)
             if not self._mismo_origen_estricto():
                 return self._error_json(HTTPStatus.FORBIDDEN, "Petición de otro origen o sin token")
-        elif self._ruta_peticion() not in (RUTA_API_FAVORITOS, RUTA_API_CARAS):
+        elif self._ruta_peticion() not in (RUTA_API_FAVORITOS, RUTA_API_CARAS, RUTA_API_DESCARGA):
             return self.send_error(HTTPStatus.NOT_FOUND)
         # Exigir JSON obliga al navegador a pedir permiso (CORS) a otras webs
         if "application/json" not in self.headers.get("Content-Type", ""):
@@ -416,6 +434,8 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             return self._limpieza_post(accion, datos)
         if self._ruta_peticion() == RUTA_API_CARAS:
             return self._guardar_nombre_cara(datos)
+        if self._ruta_peticion() == RUTA_API_DESCARGA:
+            return self._preparar_descarga(datos)
         if not isinstance(datos, list) or not all(isinstance(x, str) for x in datos):
             return self.send_error(HTTPStatus.BAD_REQUEST, "Se esperaba una lista de rutas")
 
@@ -449,6 +469,65 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             tmp.write_text(json.dumps(nombres, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, ruta)
         self._responder_json(HTTPStatus.OK, nombres)
+
+    # --- descargar lo seleccionado (un ZIP) ---
+
+    def _preparar_descarga(self, datos):
+        """{"srcs": [rutas de la galería], "nombre": "…"} -> {"url": dirección del ZIP, …}.
+
+        Solo lo que se podría abrir suelto desde otro equipo (`_archivo_compartible`); lo que
+        ya no está (se borró después de generar la galería) se salta y se dice cuánto falta."""
+        from .zip_seleccion import Zip, nombre_descarga
+        srcs = datos.get("srcs") if isinstance(datos, dict) else None
+        if not isinstance(srcs, list) or not 0 < len(srcs) <= MAX_ARCHIVOS_DESCARGA \
+                or not all(isinstance(s, str) and s for s in srcs):
+            return self._error_json(HTTPStatus.BAD_REQUEST, "Se esperaba {srcs: [rutas]} con "
+                                    f"1 a {MAX_ARCHIVOS_DESCARGA} rutas")
+        rutas, faltan = [], 0
+        for src in dict.fromkeys(srcs):                  # sin repetir, en el mismo orden
+            url = "/" + quote(src)
+            if src.startswith("/") or not self._archivo_compartible(url):
+                return self._error_json(HTTPStatus.BAD_REQUEST, f"Ruta no permitida: {src}")
+            ruta = self.translate_path(url)
+            if os.path.isfile(ruta):
+                rutas.append(ruta)
+            else:
+                faltan += 1
+        if not rutas:
+            return self._error_json(HTTPStatus.NOT_FOUND,
+                                    "Ninguno de esos archivos sigue en la biblioteca")
+        nombre = datos.get("nombre")
+        try:
+            zip_ = Zip(rutas, nombre_descarga(nombre if isinstance(nombre, str) else ""))
+        except OSError as exc:
+            return self._error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"Error de disco: {exc}")
+        ident = self.server.guardar_descarga(zip_)
+        self._responder_json(HTTPStatus.OK, {
+            "ok": True, "url": f"{RUTA_API_DESCARGA.lstrip('/')}/{ident}", "nombre": zip_.nombre,
+            "archivos": len(rutas), "faltan": faltan, "bytes": zip_.tamano})
+
+    def _servir_descarga(self, ident: str):
+        from .zip_seleccion import cabecera_disposicion
+        zip_ = self.server.descarga(ident)
+        if zip_ is None:
+            return self.send_error(HTTPStatus.NOT_FOUND, "Esta descarga ha caducado: vuelve a "
+                                   "pedirla desde la galería")
+        if not zip_.vigente():
+            return self.send_error(HTTPStatus.CONFLICT, "Algún archivo ha cambiado desde que se "
+                                   "pidió la descarga: vuelve a pedirla")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(zip_.tamano))
+        self.send_header("Content-Disposition", cabecera_disposicion(zip_.nombre))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True       # si se corta a medias, que no se reutilice
+        try:
+            zip_.escribir(self.wfile)
+        except (ConnectionError, TimeoutError, ssl.SSLError):
+            pass                           # descarga cancelada en el navegador
+        except OSError as exc:
+            print(f"Descarga cortada: {exc}")
 
     # --- limpiar repetidas ---
 
@@ -538,6 +617,26 @@ class ServidorLocal(ThreadingHTTPServer):
         super().__init__(*args, **kwargs)
         self.equipos = set()
         self._lock_equipos = threading.Lock()
+        self._descargas = {}          # id -> (caduca, Zip): descargas de la galería pendientes
+        self._lock_descargas = threading.Lock()
+
+    def guardar_descarga(self, zip_) -> str:
+        """Guarda un ZIP por mandar y devuelve su identificador (secreto; caduca)."""
+        ident = secrets.token_urlsafe(18)
+        ahora = time.monotonic()
+        with self._lock_descargas:
+            for clave in [c for c, (caduca, _) in self._descargas.items() if caduca < ahora]:
+                del self._descargas[clave]
+            while len(self._descargas) >= MAX_DESCARGAS:
+                del self._descargas[next(iter(self._descargas))]   # la más antigua
+            self._descargas[ident] = (ahora + DURACION_DESCARGA, zip_)
+        return ident
+
+    def descarga(self, ident: str):
+        """El ZIP guardado con ese identificador, o None si no existe o ha caducado."""
+        with self._lock_descargas:
+            caduca, zip_ = self._descargas.get(ident, (0, None))
+        return zip_ if caduca >= time.monotonic() else None
 
     def anotar_equipo(self, ip: str):
         """Avisa en la consola la primera vez que entra cada equipo de la red."""
