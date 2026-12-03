@@ -171,7 +171,10 @@ ninguna biblioteca.
 import sqlite3
 from pathlib import Path
 ruta = Path(r"D:\Biblioteca") / ".exportador" / "catalogo.sqlite"
-db = sqlite3.connect(f"{ruta.as_uri()}?mode=ro", uri=True)
+uri = ruta.as_uri()
+if not uri.startswith("file:///"):   # carpeta de red (\\equipo\...): SQLite no admite file://equipo/
+    uri = "file:////" + uri[len("file://"):]
+db = sqlite3.connect(f"{uri}?mode=ro", uri=True)
 # Fotos con fecha dudosa de 2019
 db.execute("SELECT destino, origen FROM archivos WHERE fuente_fecha='archivo' AND fecha LIKE '2019%'").fetchall()
 # Cuánto se ha ahorrado por tipo

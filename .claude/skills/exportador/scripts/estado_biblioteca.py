@@ -27,7 +27,10 @@ def _catalogo(biblioteca: Path):
     ruta = biblioteca / ".exportador" / "catalogo.sqlite"
     if not ruta.is_file():
         return None
-    db = sqlite3.connect(f"{ruta.as_uri()}?mode=ro", uri=True, timeout=30)
+    uri = ruta.absolute().as_uri()
+    if not uri.startswith("file:///"):   # carpeta de red: SQLite no admite file://equipo/...
+        uri = "file:////" + uri[len("file://"):]
+    db = sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=30)
     db.row_factory = sqlite3.Row
     return db
 

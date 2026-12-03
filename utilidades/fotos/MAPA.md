@@ -10,7 +10,7 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 |---|---|---|---|---|
 | `audio.py` | Notas de voz y audio: organización por fecha, copiados tal cual (sin recomprimir) | `catalogo`, `clasificacion`, `danados`, `media_utils`, `videos` | `cli` | `test_audio` |
 | `caras.py` | Caras: detección local y agrupación de caras parecidas para nombrarlas en la galería | `descargas`, `media_utils` | `cli`, `galeria`, `reorganizar`, `servidor` | `test_lugares_caras` |
-| `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_whatsapp` |
+| `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_catalogo`, `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_whatsapp` |
 | `certificados.py` | Certificados para servir la galería por HTTPS en la red de casa (`galeria --red --https`) | `descargas` | `panel`, `servidor` | `test_galeria`, `test_panel` |
 | `clasificacion.py` | Clasificación del contenido: WhatsApp, pegatinas, capturas y fotos en movimiento | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_galeria`, `test_whatsapp` |
 | `cli.py` | Línea de comandos del Exportador: organiza, renombra y optimiza fotos, vídeos y audio, y crea una galería web local | `audio`, `caras`, `fotos`, `fusionar`, `galeria`, `lugares`, `media_utils`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `__main__`, `panel` | `test_audio`, `test_fechas`, `test_fusionar`, `test_lugares_caras`, `test_main`, `test_panel`, `test_skill`, `test_takeout`, `test_videos_hw`, `test_whatsapp` |
@@ -18,7 +18,7 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `descargas.py` | Descargas únicas de datos opcionales (ciudades, modelos de caras) | — | `caras`, `certificados`, `lugares`, `panel` | — |
 | `fotos.py` | Tratamiento de fotos: fecha de captura, organización Año/Mes y optimización | `catalogo`, `clasificacion`, `danados`, `media_utils`, `metadatos`, `similares` | `cli`, `fusionar`, `limpieza` | `test_danados`, `test_fechas`, `test_fotos`, `test_fusion_metadatos`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_lugares_caras`, `test_panel`, `test_similares`, `test_takeout`, `test_whatsapp` |
 | `fusion_metadatos.py` | Fusionar los metadatos de las copias iguales de una foto o un vídeo (ver fusionar.py) | `media_utils`, `metadatos`, `videos` | `fusionar` | `test_fusion_metadatos` |
-| `fusionar.py` | Fusionar colecciones: añadir a una biblioteca las fotos y vídeos de otra colección sin repetir lo que ya tiene, quedándose siempre con la copia de más calidad | `catalogo`, `clasificacion`, `fotos`, `fusion_metadatos`, `galeria`, `limpieza`, `media_utils`, `metadatos`, `similares`, `videos` | `cli` | `test_fusion_metadatos`, `test_fusionar` |
+| `fusionar.py` | Fusionar colecciones: añadir a una biblioteca las fotos y vídeos de otra colección sin repetir lo que ya tiene, quedándose siempre con la copia de más calidad | `catalogo`, `clasificacion`, `fotos`, `fusion_metadatos`, `galeria`, `limpieza`, `media_utils`, `metadatos`, `similares`, `videos` | `cli` | `test_catalogo`, `test_fusion_metadatos`, `test_fusionar` |
 | `galeria.py` | Galería web local: índice de la biblioteca, miniaturas y página HTML | `caras`, `catalogo`, `clasificacion`, `lugares`, `media_utils`, `metadatos`, `similares`, `videos` | `cli`, `fusionar`, `limpieza`, `reorganizar` | `test_audio`, `test_fusion_metadatos`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_lugares_caras`, `test_similares`, `test_whatsapp` |
 | `limpieza.py` | Limpiar fotos repetidas: grupos, mejor copia, papelera y decisiones guardadas | `catalogo`, `clasificacion`, `fotos`, `galeria`, `media_utils`, `similares`, `videos` | `fusionar`, `servidor` | `test_fusionar`, `test_limpieza` |
 | `lugares.py` | Lugares a partir del GPS, sin conexión (geocodificación inversa local) | `descargas` | `cli`, `galeria` | `test_lugares_caras` |
@@ -61,6 +61,7 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 ### `catalogo.py`
 
 - `ruta_catalogo()`
+- `uri_solo_lectura()` — URI para abrir con SQLite la base `ruta` en solo lectura, también en una carpeta de red
 - `class Catalogo` — Acceso al catálogo, seguro entre hilos
   - `.buscar_por_origen`, `.buscar_por_hash`, `.fotos_con_phash`, `.buscar_descarte`, `.hash_descartado`, `.filas`, `.descartar`, `.olvidar_descarte`, `.cambiar_destino`, `.registrar`, `.cerrar`
 - `info_por_destino()` — {destino_relativo: {original, origen, fuente_fecha}} según el catálogo (vacío si no hay)

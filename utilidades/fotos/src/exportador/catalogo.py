@@ -74,6 +74,19 @@ def ruta_catalogo(biblioteca: Path) -> Path:
     return biblioteca / CARPETA_INTERNA / "catalogo.sqlite"
 
 
+def uri_solo_lectura(ruta: Path) -> str:
+    r"""URI para abrir con SQLite la base `ruta` en solo lectura, también en una carpeta de red.
+
+    `Path.as_uri()` escribe una ruta de red (`\\equipo\carpeta\…`) como `file://equipo/carpeta/…`,
+    y SQLite rechaza un equipo en ese sitio («invalid uri authority»). Con `file:////equipo/…` lo
+    que va tras `file://` queda vacío y SQLite recibe la ruta de red completa.
+    """
+    uri = ruta.absolute().as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri[len("file://"):]
+    return f"{uri}?mode=ro"
+
+
 class Catalogo:
     """Acceso al catálogo, seguro entre hilos. En simulación nunca escribe en disco."""
 
@@ -84,7 +97,7 @@ class Catalogo:
         ruta = ruta_catalogo(biblioteca)
         if simular:
             if ruta.exists():
-                self._db = sqlite3.connect(f"{ruta.as_uri()}?mode=ro", uri=True, timeout=ESPERA_BLOQUEO,
+                self._db = sqlite3.connect(uri_solo_lectura(ruta), uri=True, timeout=ESPERA_BLOQUEO,
                                            check_same_thread=False)
             else:
                 self._db = sqlite3.connect(":memory:", check_same_thread=False)
@@ -227,7 +240,7 @@ def info_por_destino(biblioteca: Path) -> dict:
     if not ruta.exists():
         return {}
     try:
-        db = sqlite3.connect(f"{ruta.as_uri()}?mode=ro", uri=True, timeout=ESPERA_BLOQUEO)
+        db = sqlite3.connect(uri_solo_lectura(ruta), uri=True, timeout=ESPERA_BLOQUEO)
         try:
             db.row_factory = sqlite3.Row
             filas = db.execute("SELECT * FROM archivos").fetchall()
