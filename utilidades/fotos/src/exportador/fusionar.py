@@ -54,7 +54,7 @@ from pathlib import Path, PurePath
 from PIL import Image, ImageOps
 
 from . import fusion_metadatos
-from .catalogo import ESPERA_BLOQUEO, Catalogo, Informe, ruta_catalogo
+from .catalogo import ESPERA_BLOQUEO, Catalogo, Informe, ruta_catalogo, uri_solo_lectura
 from .clasificacion import CARPETA_PEGATINAS, CARPETA_WHATSAPP, carpeta_destino, categoria, es_whatsapp
 from .fotos import CALIDAD, EXTENSIONES_FOTO, EXTENSIONES_HEIF, HEIF_DISPONIBLE, MAX_LADO, OpcionesFotos, \
     guardar_optimizada
@@ -629,7 +629,7 @@ def _leer_papelera(biblioteca: Path) -> tuple:
     if not ruta.exists():
         return [], set()
     try:
-        db = sqlite3.connect(f"{ruta.as_uri()}?mode=ro", uri=True, timeout=ESPERA_BLOQUEO)
+        db = sqlite3.connect(uri_solo_lectura(ruta), uri=True, timeout=ESPERA_BLOQUEO)
         try:
             tablas = {f[0] for f in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             descartadas = ({f[0] for f in db.execute("SELECT hash FROM descartadas")}
