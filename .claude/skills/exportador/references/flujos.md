@@ -125,7 +125,12 @@ python -m exportador fusionar "D:\Google" --destino "D:\Biblioteca"
   (repetida dentro de la colección), `QUITADA_ANTES` (se quitó antes con Limpiar
   repetidas), `PARECIDA` (con `--omitir-parecidas`), `METADATOS` (la de la biblioteca gana
   metadatos de la otra), `ERROR`.
-- Compara por días (±`--margen-dias`, 1). Dos fotos son la misma si su dHash difiere
+- Lo idéntico byte a byte (mismo MD5) a un archivo de la biblioteca, o al original del que
+  se importó, es `YA_ESTA` sea cual sea su fecha (muchas fechas son la del archivo, que
+  cambia al copiarlo), y nunca la sustituye. De dos idénticas de la colección entra la de
+  fecha más fiable (metadatos > nombre > archivo; de dos del archivo, la más antigua) y la
+  otra es `REPETIDA`.
+- Lo demás se compara por días (±`--margen-dias`, 1). Dos fotos son la misma si su dHash difiere
   ≤ `--umbral` bits (5), con la misma fecha EXIF si ambas la tienen, o si vienen del mismo
   original (mismo nombre y hora, o mismo MD5). Ráfagas: no son copias, se añaden (salen como
   *parecidas* para revisarlas luego).

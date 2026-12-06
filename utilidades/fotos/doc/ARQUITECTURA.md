@@ -45,7 +45,7 @@ utilidades/fotos/
 │       ├── audio.py            Importación de notas de voz y audio (copia sin recomprimir)
 │       ├── takeout.py          Google Fotos (Takeout): cada archivo con su JSON y sus álbumes
 │       ├── reorganizar.py      Ordenar una biblioteca ya importada (solo dentro de ella)
-│       ├── fusionar.py         Añadir otra colección a la biblioteca sin repetir (por días, la mejor copia)
+│       ├── fusionar.py         Añadir otra colección a la biblioteca sin repetir (idénticas, por días, la mejor copia)
 │       ├── fusion_metadatos.py Al fusionar: la copia que se queda gana los metadatos de las otras
 │       ├── galeria.py          Índice de la galería y miniaturas
 │       ├── lugares.py          Lugar a partir del GPS, sin conexión (GeoNames)
@@ -238,8 +238,14 @@ Biblioteca/
   reprocesar. Lo descartado a propósito (dañados, peor copia de unas parecidas) queda en la
   tabla `descartes` y tampoco se vuelve a leer mientras no cambie. Si borras un archivo de la
   biblioteca, la siguiente importación lo vuelve a traer: el catálogo nunca hace perder fotos.
-  La excepción son las fotos quitadas con *Limpiar repetidas*: su MD5 queda en la tabla
-  `descartadas` y no se vuelven a importar (ni aunque se vacíe la papelera).
+  La excepción es lo quitado con *Limpiar repetidas* o al fusionar (la peor de dos copias),
+  fotos y vídeos: su MD5 queda en la tabla `descartadas` y no se vuelve a importar (ni
+  aunque se vacíe la papelera).
+  El MD5 del origen es la clave del catálogo, así que dos archivos de la biblioteca no
+  pueden tener la misma fila: `Catalogo.registrar` nunca pisa la de otro archivo con el
+  mismo contenido que siga en la biblioteca o en su papelera (no anota nada y devuelve
+  `False`), porque ese archivo se quedaría sin su origen ni la fuente de su fecha. Quien
+  importa ya lo evita buscando antes por MD5 (lo ya importado y lo descartado).
   Los catálogos antiguos se amplían solos (columnas y tablas nuevas) al abrirlos.
 - **Fecha de captura**: fotos `EXIF DateTimeOriginal → DateTimeDigitized → DateTime`;
   vídeos `creationdate de Apple (hora local) → creation_time (UTC, se pasa a hora local)`;
@@ -569,9 +575,22 @@ funciona con `--servir` (necesita el servidor). Lógica en `limpieza.py`, interf
 fotos y vídeos de otra colección —otra biblioteca del exportador, como la de Google Fotos,
 o cualquier carpeta— sin repetir lo que ya tiene. Lógica en `fusionar.py`.
 
-- **Por días**: cada foto o vídeo de la colección solo se compara con los de la biblioteca
-  del mismo día, ± `--margen-dias` (1 por defecto: fotos de cerca de medianoche o con la
-  fecha en otra zona horaria). La fecha es la del catálogo de cada una (la de captura) y,
+- **El mismo archivo, sea cual sea su fecha**: antes de mirar los días, lo idéntico byte a
+  byte (mismo tamaño y MD5) a un archivo de la biblioteca, o al original del que se importó
+  uno (el MD5 y el tamaño que guarda su catálogo), *ya está*; lo idéntico a otro de la
+  colección es *repetida*, y a uno de la papelera, *quitada*. Hace falta porque muchas
+  fechas salen de la del archivo, que cambia al copiarlo: la copia de un vídeo casero hecha
+  años después cae en otro día y, comparando solo por días, entraba otra vez (y su fila del
+  catálogo pisaba la de la copia que ya estaba). Lo idéntico nunca sustituye a lo de la
+  biblioteca, aunque `comparar` lo diera por mejor: solo cambiaría su sitio y su fecha. De
+  dos idénticas de la colección entra la de fecha más fiable (`comparar_fechas`): la de
+  los metadatos, luego la del nombre y luego la del archivo; entre dos del archivo, la más
+  antigua (la otra suele ser la del día en que se copió). Para no leerlo todo dos veces,
+  solo se calcula el MD5 de los archivos que coinciden en tamaño con otro (el suyo o el de
+  su original), en paralelo y antes de comparar.
+- **Por días**, todo lo demás: cada foto o vídeo de la colección solo se compara con los
+  de la biblioteca del mismo día, ± `--margen-dias` (1 por defecto: fotos de cerca de
+  medianoche o con la fecha en otra zona horaria). La fecha es la del catálogo de cada una (la de captura) y,
   si no hay catálogo, la de la galería o la del archivo.
 - **Mismo original**: si el archivo original tiene el mismo nombre y la misma hora de
   captura (p. ej. `IMG_20160221_115858.jpg` importado del móvil en una y del Takeout en
@@ -579,7 +598,7 @@ o cualquier carpeta— sin repetir lo que ya tiene. Lógica en `fusionar.py`.
   (su dHash llega a diferir ~10 bits; se exige ≤ 12 como comprobación) o esté girada 90°
   en una de las dos (se compara con el archivo girado). El «(1)» que Takeout añade a los
   nombres repetidos no cuenta. También si el original tiene el mismo MD5 en los dos
-  catálogos, o los archivos son idénticos.
+  catálogos, aunque sean de otro día.
 - **Fotos iguales**, si no: dHash a `--umbral` bits o menos (5 por defecto, lo que separa
   una foto de su copia recomprimida, reducida o reenviada), proporción compatible y, si
   las dos tienen fecha EXIF, exactamente la misma: las tomas de una ráfaga se separan un
@@ -699,8 +718,8 @@ navegador.
   `--red`, `--nueva-clave` y `--https` no salen en el formulario, porque ya tienen su botón.
 - **Fusionar**: pide la colección a añadir y la biblioteca (la misma casilla que el destino
   al importar), con las secciones *Cómo comparar* (bits y días de margen) y *Lo que se
-  añade*. El progreso muestra la lectura de las dos colecciones, la comparación por días y
-  la copia; el resumen, cuántas son nuevas, mejores (sustituyen), ya estaban, repetidas y
+  añade*. El progreso muestra la lectura de las dos colecciones, la búsqueda de archivos
+  idénticos, la comparación por días y la copia; el resumen, cuántas son nuevas, mejores (sustituyen), ya estaban, repetidas y
   parecidas, el espacio, y un botón para abrir la carpeta del informe CSV.
 - **Detener** equivale a Ctrl+C: el programa se detiene en orden (sin `.part` ni FFmpeg en
   marcha; en Windows se envía Ctrl+Break, que `cli.ejecutar` trata igual que Ctrl+C). Si no

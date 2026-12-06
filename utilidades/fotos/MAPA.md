@@ -10,7 +10,7 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 |---|---|---|---|---|
 | `audio.py` | Notas de voz y audio: organización por fecha, copiados tal cual (sin recomprimir) | `catalogo`, `clasificacion`, `danados`, `media_utils`, `videos` | `cli` | `test_audio` |
 | `caras.py` | Caras: detección local y agrupación de caras parecidas para nombrarlas en la galería | `descargas`, `media_utils` | `cli`, `galeria`, `reorganizar`, `servidor` | `test_lugares_caras` |
-| `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_catalogo`, `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_whatsapp` |
+| `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_catalogo`, `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_videos`, `test_whatsapp` |
 | `certificados.py` | Certificados para servir la galería por HTTPS en la red de casa (`galeria --red --https`) | `descargas` | `panel`, `servidor` | `test_galeria`, `test_panel` |
 | `clasificacion.py` | Clasificación del contenido: WhatsApp, pegatinas, capturas y fotos en movimiento | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_galeria`, `test_whatsapp` |
 | `cli.py` | Línea de comandos del Exportador: organiza, renombra y optimiza fotos, vídeos y audio, y crea una galería web local | `audio`, `caras`, `fotos`, `fusionar`, `galeria`, `lugares`, `media_utils`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `__main__`, `panel` | `test_audio`, `test_fechas`, `test_fusionar`, `test_lugares_caras`, `test_main`, `test_panel`, `test_skill`, `test_takeout`, `test_videos_hw`, `test_whatsapp` |
@@ -20,7 +20,7 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `fusion_metadatos.py` | Fusionar los metadatos de las copias iguales de una foto o un vídeo (ver fusionar.py) | `media_utils`, `metadatos`, `videos` | `fusionar` | `test_fusion_metadatos` |
 | `fusionar.py` | Fusionar colecciones: añadir a una biblioteca las fotos y vídeos de otra colección sin repetir lo que ya tiene, quedándose siempre con la copia de más calidad | `catalogo`, `clasificacion`, `fotos`, `fusion_metadatos`, `galeria`, `limpieza`, `media_utils`, `metadatos`, `similares`, `videos` | `cli` | `test_catalogo`, `test_fusion_metadatos`, `test_fusionar` |
 | `galeria.py` | Galería web local: índice de la biblioteca, miniaturas y página HTML | `caras`, `catalogo`, `clasificacion`, `lugares`, `media_utils`, `metadatos`, `similares`, `videos` | `cli`, `fusionar`, `limpieza`, `reorganizar` | `test_audio`, `test_fusion_metadatos`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_lugares_caras`, `test_similares`, `test_whatsapp` |
-| `limpieza.py` | Limpiar fotos repetidas: grupos, mejor copia, papelera y decisiones guardadas | `catalogo`, `clasificacion`, `fotos`, `galeria`, `media_utils`, `similares`, `videos` | `fusionar`, `servidor` | `test_fusionar`, `test_limpieza` |
+| `limpieza.py` | Limpiar fotos repetidas: grupos, mejor copia, papelera y decisiones guardadas | `catalogo`, `clasificacion`, `fotos`, `galeria`, `media_utils`, `similares`, `videos` | `fusionar`, `servidor` | `test_catalogo`, `test_fusionar`, `test_limpieza`, `test_videos` |
 | `lugares.py` | Lugares a partir del GPS, sin conexión (geocodificación inversa local) | `descargas` | `cli`, `galeria` | `test_lugares_caras` |
 | `media_utils.py` | Utilidades compartidas entre fotos, vídeos y galería | — | `audio`, `caras`, `catalogo`, `clasificacion`, `cli`, `danados`, `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `limpieza`, `metadatos`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `test_fechas`, `test_fusion_metadatos`, `test_media_utils`, `test_panel`, `test_takeout` |
 | `metadatos.py` | Metadatos de fotos: lectura (para buscar y filtrar) y conservación al exportar | `media_utils` | `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `takeout` | `test_fotos`, `test_fusion_metadatos`, `test_takeout` |
@@ -149,8 +149,10 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `comparar()` — (>0 si `a` es mejor que `b`, <0 si es peor, 0 si equivalen; motivo legible)
 - `hash_fotograma()` — dHash del fotograma del vídeo en `instante` segundos (girado como se ve), o None
 - `distancia_video()` — Mayor diferencia (bits) entre los fotogramas comparables, o None si no se puede saber (vídeos casi negros, FFmpeg falla...): ante la duda, no son iguales
-- `class Indice` — Elementos por tipo y día (los de la biblioteca y lo que ya va a entrar)
-  - `.anadir`, `.quitar`, `.candidatos`
+- `class Indice` — Elementos por tipo y día (los de la biblioteca y lo que ya va a entrar), por el MD5 de su original y por tamaño (para encontrar el mismo archivo sea cual…
+  - `.anadir`, `.quitar`, `.candidatos`, `.identica`
+- `mismo_archivo()` — ¿Son el mismo archivo byte a byte (mismo tamaño y MD5), o lo es uno del original del que se importó el otro (su MD5 y su tamaño en el catálogo)? Cómo se…
+- `comparar_fechas()` — Entre dos copias idénticas: >0 si la fecha de `a` es más fiable que la de `b`, <0 si lo es la de `b`, 0 si da igual
 - `normalizar_nombre()` — Nombre del original para compararlo: en minúsculas y sin el «(1)» que añade Takeout a los archivos con el mismo nombre (DSCN0169(1).JPG es DSCN0169.JPG)
 - `hash_de_archivo()` — dHash calculado del propio archivo (girado `giro` grados), con caché
 - `buscar_pareja()` — (copia igual a `c` en el índice o None, cómo se sabe)

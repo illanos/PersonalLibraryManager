@@ -14,7 +14,8 @@ ejecutar con seguridad, interpretar el resultado y resolver dudas sobre su bibli
 Garantías del programa que debes conocer (y respetar al explicar o ejecutar):
 
 - **El origen solo se lee.** Nunca se mueve, modifica ni borra nada de él.
-- **Incremental.** Repetir el mismo comando solo procesa lo nuevo (catálogo con MD5).
+- **Incremental.** Repetir el mismo comando solo procesa lo nuevo (catálogo con MD5). Al
+  fusionar, lo idéntico (mismo MD5) a algo de la biblioteca ya está, sea cual sea su fecha.
 - **Escritura atómica.** Todo se escribe como `.part` y se renombra al final: Ctrl+C es
   seguro y basta con volver a lanzar el comando para continuar.
 - **Nada se borra directamente.** Lo que se quita (limpiar repetidas, la peor copia al

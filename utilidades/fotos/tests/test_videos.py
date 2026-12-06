@@ -132,6 +132,21 @@ class Procesamiento(CasoConCarpeta):
         self.assertEqual((stats["procesados"], stats["ya_importados"]), (0, 1))
 
 
+    def test_lo_que_esta_en_la_papelera_no_vuelve(self):
+        # Quitado con «Limpiar repetidas» o al fusionar (sustituido por una copia mejor):
+        # no se reimporta, y su fila del catálogo queda para cuando se restaure
+        from exportador.catalogo import info_por_destino
+        from exportador.limpieza import Limpieza
+        self.procesar(bytes_salida=100)
+        rel = "2024/05-Mayo/20240512_102030.mp4"
+        Limpieza(self.destino).mover_a_papelera(rel, "prueba")
+        stats = self.procesar(bytes_salida=100)
+        self.assertEqual((stats["procesados"], stats.get("descartadas")), (0, 1))
+        self.assertNotIn(rel, self.archivos(self.destino))
+        Limpieza(self.destino).restaurar()
+        self.assertEqual(Path(info_por_destino(self.destino)[rel]["origen"]).name, self.video.name)
+
+
 class FechaDelNombre(CasoConCarpeta):
     """Datos reales: los metadatos de 105 de 400 vídeos eran de un reprocesado posterior."""
 

@@ -190,9 +190,11 @@ def construir_parser() -> argparse.ArgumentParser:
     p_fus = sub.add_parser(
         "fusionar", help="Añadir a una biblioteca otra colección sin repetir fotos ni vídeos",
         description="Añade a una biblioteca las fotos y vídeos de otra colección (otra biblioteca "
-                    "del exportador o cualquier carpeta). Compara por días: lo que ya está no se "
-                    "añade y, de dos copias iguales, se queda la de más calidad; la peor va a la "
-                    "papelera de la biblioteca (restaurable). La colección solo se lee.")
+                    "del exportador o cualquier carpeta). Lo idéntico (mismo MD5) a algo de la "
+                    "biblioteca ya está, sea cual sea su fecha; lo demás se compara por días: "
+                    "lo que ya está no se añade y, de dos copias iguales, se queda la de más "
+                    "calidad; la peor va a la papelera de la biblioteca (restaurable). La "
+                    "colección solo se lee.")
     p_fus.add_argument("coleccion", type=Path, help="Colección a añadir (solo se lee)")
     p_fus.add_argument("--destino", type=Path, required=True,
                        help="Biblioteca a la que se añade (debe existir)")
@@ -204,7 +206,8 @@ def construir_parser() -> argparse.ArgumentParser:
                             "(por defecto 5: copias recomprimidas o reducidas). Más = más agresivo")
     p_fus.add_argument("--margen-dias", type=_positivo, default=1,
                        help="Días antes y después con los que se compara cada foto o vídeo "
-                            "(por defecto 1, por medianoche y zonas horarias; 0 = el mismo día)")
+                            "(por defecto 1, por medianoche y zonas horarias; 0 = el mismo día). "
+                            "Lo idéntico se reconoce sin mirar la fecha")
     p_fus.add_argument("--max-lado", dest="max_lado_fotos", type=_positivo, default=3200,
                        help="Límite de la exportación en fotos: las más grandes se exportan "
                             "reducidas al añadirlas, como al importar, y se comparan ya "

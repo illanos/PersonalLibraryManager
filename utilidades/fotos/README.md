@@ -186,7 +186,8 @@ python -m exportador google "G:\Takeout\Google Fotos" --destino "D:\Google"
 
 Añade a una biblioteca lo que le falta de otra (por ejemplo, la exportación de Google
 Fotos), comparando por días: lo que ya está no se añade y, de dos copias iguales, se queda la
-de más calidad; la peor va a la papelera, desde donde se puede restaurar. La que se queda
+de más calidad (lo idéntico byte a byte a algo que ya está se reconoce aunque sus fechas no
+coincidan); la peor va a la papelera, desde donde se puede restaurar. La que se queda
 gana los metadatos de la otra (fecha, ubicación, cámara, descripción, álbumes, personas,
 valoración), quedándose en cada uno con el más completo y sin recomprimir nada. Lo que
 pasa del límite de la exportación (3200 px en fotos, 1920 en vídeos) entra reducido, como
