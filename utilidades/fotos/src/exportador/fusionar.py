@@ -8,14 +8,19 @@ cualquier carpeta con fotos y vídeos. **Solo se lee**: nunca se modifica.
 
 Cómo se decide, archivo a archivo:
 
-  - Se compara **por días**: cada foto o vídeo de la colección solo se compara con los
-    de la biblioteca del mismo día (± `margen_dias`, 1 por defecto, por las fotos de
-    cerca de medianoche o con otra zona horaria).
+  - **El mismo archivo**, primero y sea cual sea su fecha: lo idéntico byte a byte (mismo
+    tamaño y MD5) a uno de la biblioteca, o al original del que se importó (el MD5 de su
+    catálogo), ya está; lo idéntico a otro de la colección es una repetida. Hace falta
+    porque muchas fechas salen de la del archivo, que cambia al copiarlo: dos copias
+    idénticas pueden llevarse años. Solo se calcula el MD5 de los que coinciden en tamaño.
+  - Lo demás se compara **por días**: cada foto o vídeo de la colección solo se compara
+    con los de la biblioteca del mismo día (± `margen_dias`, 1 por defecto, por las fotos
+    de cerca de medianoche o con otra zona horaria).
   - **Fotos iguales**: dHash (similares.py) a `umbral` bits o menos (5 por defecto, lo
     que separa una foto de su copia recomprimida o reducida), proporción compatible y,
     si las dos tienen fecha EXIF, la misma: otra toma de una ráfaga se parece mucho,
     pero no es una copia y sí se añade. También son iguales las que vienen del mismo
-    original (mismo MD5 en los dos catálogos) y los archivos idénticos.
+    original (mismo MD5 en los dos catálogos), aunque sean de otro día.
   - **Vídeos iguales**: duración casi igual, proporción compatible y fotogramas
     parecidos en los mismos instantes (20, 50 y 80 % del vídeo), con FFmpeg.
   - De dos iguales se queda la de **más calidad** (ver `comparar`):
@@ -30,7 +35,8 @@ Cómo se decide, archivo a archivo:
   - De dos copias iguales, la que se queda gana los **metadatos** que la otra tenga y ella
     no (fusion_metadatos.py): fecha, GPS, cámara, descripción, etiquetas, personas...
     quedándose en cada uno con el que tenga más información. Sin recomprimir nada.
-  - Dentro de la propia colección tampoco se repite nada: de varias copias, entra la mejor.
+  - Dentro de la propia colección tampoco se repite nada: de varias copias, entra la mejor
+    y, de varias idénticas, la de fecha más fiable (ver `comparar_fechas`).
   - WhatsApp sigue aparte: lo de WhatsApp de la colección va a `WhatsApp/`.
 
 Todo queda en el catálogo de la biblioteca: lo añadido no se vuelve a fusionar y lo
@@ -85,6 +91,12 @@ _RE_NOMBRE_BIBLIOTECA = re.compile(r"^\d{8}_")          # 20240512_102030, 20240
 _RE_SUFIJO_RAFAGA = re.compile(r"^(\d{8}_\d{6})_\d{2}$")  # 20240512_102030_01 -> base sin _01
 _RE_COPIA_TAKEOUT = re.compile(r"\(\d+\)$")             # IMG_1234(1): repetida en Takeout
 MISMO_NOMBRE = "mismo original (nombre y hora)"
+# El mismo archivo byte a byte (ver `mismo_archivo`), sea cual sea su fecha
+IDENTICO = "archivo idéntico"
+IDENTICO_AL_ORIGINAL = "idéntico al original del que se importó"
+ORIGINAL_IDENTICO = "su original es ese mismo archivo"
+MISMO_ARCHIVO = (IDENTICO, IDENTICO_AL_ORIGINAL, ORIGINAL_IDENTICO)
+MOTIVO_MISMO_ARCHIVO = "es el mismo archivo"
 
 
 @dataclass
@@ -311,26 +323,53 @@ def _duraciones_compatibles(a: float, b: float) -> bool:
 # ----------------------------- Buscar la copia igual -----------------------------
 
 class Indice:
-    """Elementos por tipo y día (los de la biblioteca y lo que ya va a entrar)."""
+    """Elementos por tipo y día (los de la biblioteca y lo que ya va a entrar), por el MD5
+    de su original y por tamaño (para encontrar el mismo archivo sea cual sea su fecha)."""
 
     def __init__(self, margen_dias: int):
         self.margen = margen_dias
         self.por_dia = {}
         self.por_hash = {}
+        self.por_tamano = {}
 
     def anadir(self, e: Elemento):
         self.por_dia.setdefault((e.tipo, e.dia), []).append(e)
         if e.hash_original:
             self.por_hash.setdefault(e.hash_original, e)
+        for t in _tamanos(e):
+            self.por_tamano.setdefault((e.tipo, t), []).append(e)
 
     def quitar(self, e: Elemento):
         self.por_dia[(e.tipo, e.dia)].remove(e)
         if e.hash_original and self.por_hash.get(e.hash_original) is e:
             del self.por_hash[e.hash_original]
+        for t in _tamanos(e):
+            self.por_tamano[(e.tipo, t)].remove(e)
 
     def candidatos(self, e: Elemento):
         for d in range(-self.margen, self.margen + 1):
             yield from self.por_dia.get((e.tipo, e.dia + d), ())
+
+    def identica(self, c: Elemento) -> tuple:
+        """(el mismo archivo que `c`, de cualquier día, o None; cómo se sabe). Ver
+        `mismo_archivo`: solo se compara con los del mismo tamaño (el suyo o el de su
+        original), así que casi nunca hace falta calcular un MD5. Antes el de la biblioteca
+        que otro de la colección."""
+        encontrada = None, ""
+        for t in sorted(_tamanos(c)):
+            for e in self.por_tamano.get((c.tipo, t), ()):
+                if e is not c and (encontrada[0] is None or e.lado != "c"):
+                    como = mismo_archivo(c, e)
+                    if como and e.lado != "c":
+                        return e, como
+                    if como:
+                        encontrada = e, como
+        return encontrada
+
+
+def _tamanos(e: Elemento) -> set:
+    """Tamaños con los que puede ser idéntico a otro: el suyo y el de su original."""
+    return {t for t in (e.bytes, e.tamano_original if e.hash_original else 0) if t}
 
 
 def _md5(e: Elemento):
@@ -342,8 +381,35 @@ def _md5(e: Elemento):
     return e.md5
 
 
-def _identicos(a: Elemento, b: Elemento) -> bool:
-    return bool(a.bytes and a.bytes == b.bytes and _md5(a) and _md5(a) == _md5(b))
+def mismo_archivo(a: Elemento, b: Elemento) -> str:
+    """¿Son el mismo archivo byte a byte (mismo tamaño y MD5), o lo es uno del original del
+    que se importó el otro (su MD5 y su tamaño en el catálogo)? Cómo se sabe, o "".
+
+    No mira la fecha: muchas salen de la del archivo, que cambia al copiarlo. El MD5 solo
+    se calcula si coincide el tamaño."""
+    if a.bytes and a.bytes == b.bytes and _md5(a) and _md5(a) == _md5(b):
+        return IDENTICO
+    if a.bytes and b.hash_original and a.bytes == b.tamano_original and _md5(a) == b.hash_original:
+        return IDENTICO_AL_ORIGINAL
+    if b.bytes and a.hash_original and b.bytes == a.tamano_original and _md5(b) == a.hash_original:
+        return ORIGINAL_IDENTICO
+    return ""
+
+
+_FIABILIDAD_FECHA = {**{f: 0 for f in fusion_metadatos.FUENTES_DUDOSAS},
+                     **{f: 1 for f in fusion_metadatos.FUENTES_SIN_HORA}}
+
+
+def comparar_fechas(a: Elemento, b: Elemento) -> int:
+    """Entre dos copias idénticas: >0 si la fecha de `a` es más fiable que la de `b`, <0 si
+    lo es la de `b`, 0 si da igual. Metadatos > nombre del archivo > fecha del archivo; y,
+    de dos fechas del archivo, la más antigua: la otra suele ser la del día en que se copió."""
+    fa, fb = _FIABILIDAD_FECHA.get(a.fuente, 2), _FIABILIDAD_FECHA.get(b.fuente, 2)
+    if fa != fb:
+        return 1 if fa > fb else -1
+    if fa == 0 and a.fecha and b.fecha and a.fecha != b.fecha:
+        return 1 if a.fecha < b.fecha else -1
+    return 0
 
 
 def _otra_toma(a: Elemento, b: Elemento) -> bool:
@@ -402,8 +468,15 @@ def _mismo_nombre_y_hora(a: Elemento, b: Elemento) -> str:
 
 
 def buscar_pareja(c: Elemento, indice: Indice, umbral: int = UMBRAL_COPIA) -> tuple:
-    """(copia igual a `c` en el índice o None, cómo se sabe). Anota en `c.parecida` la
-    foto más parecida que no llega a ser igual (para el informe)."""
+    """(copia igual a `c` en el índice o None, cómo se sabe).
+
+    Sea cual sea su fecha, primero el mismo archivo (`Indice.identica`) y luego otra copia
+    del mismo original (el MD5 del original en los dos catálogos); si no, se compara con
+    los del mismo día (± margen). Anota en `c.parecida` la foto más parecida que no llega a
+    ser igual (para el informe)."""
+    identica, como = indice.identica(c)
+    if identica is not None:
+        return identica, como
     mismo = indice.por_hash.get(c.hash_original) if c.hash_original else None
     if mismo is not None and mismo.tipo == c.tipo:
         return mismo, "mismo original"
@@ -416,8 +489,6 @@ def buscar_pareja(c: Elemento, indice: Indice, umbral: int = UMBRAL_COPIA) -> tu
             continue
         if c.tipo == "video" and not _duraciones_compatibles(c.duracion, e.duracion):
             continue
-        if _identicos(c, e):
-            return e, "archivo idéntico"
         if c.tipo == "video":
             bits = distancia_video(c, e)
             if bits is None or bits > UMBRAL_VIDEO:
@@ -450,7 +521,9 @@ def planificar(coleccion: list, biblioteca: list, papelera: list = (), descartad
     """Decide qué hacer con cada elemento de la colección (rellena `accion`, `pareja`...).
 
     Se recorre de mejor a peor calidad, así que de varias copias en la colección entra
-    la mejor; si aun así llega después una mejor, ocupa el sitio de la anterior.
+    la mejor; si aun así llega después una mejor, ocupa el sitio de la anterior. Lo que
+    es el mismo archivo que uno de la biblioteca ya está, sea cual sea su fecha; de dos
+    idénticas en la colección entra la de fecha más fiable (`comparar_fechas`).
     """
     opciones = opciones or OpcionesFusion()
     indice, quitadas = Indice(opciones.margen_dias), Indice(opciones.margen_dias)
@@ -487,7 +560,15 @@ def planificar(coleccion: list, biblioteca: list, papelera: list = (), descartad
             indice.anadir(c)
             continue
         c.pareja, c.como = pareja, como
+        if como in MISMO_ARCHIVO and pareja.lado == "b":
+            # Ese mismo archivo ya está (o se importó de él): no aporta nada y, si lo
+            # sustituyera, solo cambiaría su sitio y su fecha
+            c.accion, c.motivo = "ya_esta", MOTIVO_MISMO_ARCHIVO
+            continue
         signo, motivo = comparar(c, pareja, opciones.max_lado, opciones.max_lado_video)
+        if signo == 0 and como in MISMO_ARCHIVO:   # dos idénticas en la colección
+            signo = comparar_fechas(c, pareja)
+            motivo = "su fecha es más fiable" if signo else motivo
         if signo > 0 and pareja.lado == "b" and not opciones.sustituir:
             # Mejor, pero lo que ya está en la biblioteca no se cambia (sí sus metadatos)
             c.accion, c.motivo, c.mejor_sin_sustituir = "ya_esta", motivo, True
@@ -636,6 +717,10 @@ def _leer_papelera(biblioteca: Path) -> tuple:
                            if "descartadas" in tablas else set())
             filas = (db.execute("SELECT src, en_papelera, elemento, hash FROM papelera").fetchall()
                      if "papelera" in tablas else [])
+            # El tamaño de su original, para reconocer el mismo archivo (`mismo_archivo`)
+            tamanos = (dict(db.execute("SELECT hash, tamano FROM archivos WHERE hash IN "
+                                       "(SELECT hash FROM papelera)").fetchall())
+                       if {"papelera", "archivos"} <= tablas else {})
         finally:
             db.close()
     except sqlite3.Error:
@@ -656,6 +741,7 @@ def _leer_papelera(biblioteca: Path) -> tuple:
             ancho=int(datos.get("ancho") or 0), alto=int(datos.get("alto") or 0),
             bytes=int(datos.get("bytes") or 0), dhash=datos.get("dhash"),
             duracion=float(datos.get("duracion") or 0), hash_original=digest,
+            tamano_original=int(tamanos.get(digest) or 0),
             nombre_original=normalizar_nombre(Path(datos.get("nombre_original") or src).stem)))
     return elementos, descartadas
 
@@ -687,6 +773,31 @@ def _leer_todos(rutas, carpeta, lado, filas, indice, pool, hay_ffmpeg, opciones,
 
 def ruta_de(resultado) -> Path:
     return resultado.ruta if isinstance(resultado, Elemento) else resultado
+
+
+def _precalcular_md5(coleccion: list, otros: list, pool):
+    """MD5 de los archivos que `planificar` puede necesitar para reconocer el mismo archivo
+    (`mismo_archivo`), en paralelo: solo los que tienen el tamaño de otro (el de su archivo
+    o el de su original) con el que se van a comparar. `otros`: biblioteca y papelera."""
+    def por_tamano(elementos):
+        tamanos = {}
+        for e in elementos:
+            for t in _tamanos(e):
+                tamanos.setdefault((e.tipo, t), []).append(e)
+        return tamanos
+
+    col = [c for c in coleccion if not c.accion]
+    de_col, de_otros = por_tamano(col), por_tamano(otros)
+    pendientes = [c for c in col if c.bytes and (
+        (c.tipo, c.bytes) in de_otros or any(o is not c for o in de_col.get((c.tipo, c.bytes), ())))]
+    pendientes += [e for e in otros if e.bytes and (e.tipo, e.bytes) in de_col]
+    pendientes = [e for e in pendientes if e.md5 is None]
+    if pendientes:
+        print(f"Comprobando si son el mismo archivo ({len(pendientes)} del mismo tamaño que otro)…")
+        for n, _ in enumerate(pool.map(_md5, pendientes), 1):
+            if n % 20 == 0 or n == len(pendientes):
+                progreso("avance", "fusionar", paso="Comprobando archivos idénticos", hecho=n,
+                         total=len(pendientes))
 
 
 def _precalcular_fotogramas(coleccion: list, biblioteca: list, margen: int, pool):
@@ -1026,6 +1137,8 @@ def _detalle_accion(c: Elemento) -> str:
                 "se sustituye lo que ya está (--sin-sustituir)")
     if c.accion in ("ya_esta", "repetida"):
         donde = "la de la biblioteca" if c.accion == "ya_esta" else "la otra de la colección"
+        if c.motivo == MOTIVO_MISMO_ARCHIVO:
+            return f"igual que {c.pareja.rel} ({c.como}), sea cual sea su fecha: se queda {donde}"
         if c.motivo == "copias equivalentes":
             return f"igual que {c.pareja.rel} ({c.como}); son equivalentes: se queda {donde}"
         return f"igual que {c.pareja.rel} ({c.como}); es mejor {donde}: {c.motivo}"
@@ -1096,7 +1209,8 @@ def fusionar(coleccion: Path, biblioteca: Path, simular: bool = False,
             stats["omitidos"] += len(videos)
 
     print(f"\n{'SIMULACIÓN' if simular else 'FUSIONANDO'} — {len(archivos)} archivo(s) de "
-          f"{coleccion}\n  en {biblioteca}\n  se compara por días (±{opciones.margen_dias}); "
+          f"{coleccion}\n  en {biblioteca}\n  el mismo archivo, sea cual sea su fecha; lo demás, "
+          f"por días (±{opciones.margen_dias}); "
           f"fotos iguales a ≤ {opciones.umbral} bits; límite {opciones.max_lado or 'ninguno'} px "
           f"(fotos), {opciones.max_lado_video or 'ninguno'} px (vídeos); metadatos: "
           f"{'se fusionan' if opciones.metadatos else 'no se tocan'}"
@@ -1148,6 +1262,7 @@ def fusionar(coleccion: Path, biblioteca: Path, simular: bool = False,
                 col.append(e)
             papelera, descartadas = _leer_papelera(biblioteca)
 
+            _precalcular_md5(col, bib + papelera, pool)
             if any(c.tipo == "video" for c in col):
                 _precalcular_fotogramas(col, bib, opciones.margen_dias, pool)
             planificar(col, bib, papelera, descartadas, opciones)
@@ -1271,13 +1386,16 @@ def _ejecutar(escribir, biblioteca, opciones, catalogo, informe, pool, hashes_bi
                 continue
             final = biblioteca / c.destino_rel
             despues = final.stat().st_size
-            catalogo.registrar(
+            anotada = catalogo.registrar(
                 hash=c.clave, tipo=c.tipo, origen=str(c.ruta), tamano=c.st.st_size,
                 mtime_ns=c.st.st_mtime_ns, destino=c.destino_rel, original=None,
                 fecha=c.fecha.isoformat(), fuente_fecha=c.fuente, bytes_antes=c.bytes,
                 bytes_despues=despues, phash=c.dhash if c.tipo == "foto" else None,
                 ancho=c.ancho or None, alto=c.alto or None)
             hashes_bib.add(c.clave)
+            if not anotada:   # no debería pasar: lo idéntico no entra (ver `planificar`)
+                aviso = "no queda en el catálogo: ya hay otro archivo idéntico anotado"
+                c.aviso = f"{c.aviso}; {aviso}" if c.aviso else aviso
             if c.aviso:
                 detalle = f"{detalle}; AVISO: {c.aviso}"
             if movida:

@@ -74,16 +74,18 @@ aproximada*: fecha del nombre sin hora + hora del archivo del mismo día.
 `hash` (MD5 del origen, clave), `tipo` (foto|video|audio), `origen` (ruta absoluta),
 `tamano`, `mtime_ns`, `destino` (relativo, con `/`), `original` (copia en `originales/` o
 NULL), `fecha` (ISO), `fuente_fecha`, `bytes_antes`, `bytes_despues`, `importado` (ISO),
-`phash` (dHash de 128 bits en hex, fotos), `ancho`, `alto`.
+`phash` (dHash de 128 bits en hex, fotos), `ancho`, `alto`. Como `hash` es la clave, una
+fila nueva nunca pisa la de otro archivo con el mismo contenido que siga en la biblioteca o
+en la papelera (el programa no la anota).
 
 **`descartes`** — lo que no se importa a propósito y no se vuelve a leer mientras no cambie:
 `origen` (clave), `tamano`, `mtime_ns`, `tipo`, `motivo` (`danado` | `parecida` | `fusion`),
 `problema` (vacío | sin cabecera válida | truncado | ilegible), `detalle`, `referencia`
 (la copia buena), `fecha`.
 
-**`descartadas`** — fotos quitadas con «Limpiar repetidas»: `hash`, `destino`, `fecha`. Su
-contenido no se reimporta aunque siga en el origen ni aunque se vacíe la papelera.
-Restaurar la foto la borra de aquí.
+**`descartadas`** — fotos y vídeos quitados con «Limpiar repetidas» o al fusionar (la peor
+copia): `hash`, `destino`, `fecha`. Su contenido no se reimporta aunque siga en el origen ni
+aunque se vacíe la papelera. Restaurarlo lo borra de aquí.
 
 Si se borra a mano un archivo de la biblioteca, el catálogo deja de darlo por importado y la
 siguiente importación lo trae otra vez.

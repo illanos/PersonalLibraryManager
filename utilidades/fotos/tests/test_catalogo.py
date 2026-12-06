@@ -22,6 +22,49 @@ def ruta_de_red(ruta: Path):
         return None
 
 
+class Registrar(CasoConCarpeta):
+    """La clave es el MD5 del origen: una fila nueva no pisa la de otro archivo con el mismo
+    contenido que sigue en la biblioteca o en su papelera (perdería su origen y su fecha)."""
+
+    FILA = dict(hash="h1", tipo="video", tamano=1, mtime_ns=1, fecha="2008-06-25T21:35:02")
+
+    def setUp(self):
+        super().setUp()
+        self.bib = self.dir / "bib"
+        (self.bib / "2008").mkdir(parents=True)
+        (self.bib / "2008" / "a.mp4").write_bytes(b"a")
+
+    def filas(self, cat):
+        return [(f["destino"], f["origen"], f["fuente_fecha"]) for f in cat.filas()]
+
+    def test_no_pisa_la_fila_de_otra_copia_que_sigue_en_la_biblioteca(self):
+        with Catalogo(self.bib) as cat:
+            self.assertTrue(cat.registrar(origen="takeout/a.mpg", destino="2008/a.mp4",
+                                          fuente_fecha="google", **self.FILA))
+            self.assertFalse(cat.registrar(origen="VideoLog/a.mpg", destino="2011/a.mp4",
+                                           fuente_fecha="archivo", **self.FILA))
+            self.assertEqual(self.filas(cat), [("2008/a.mp4", "takeout/a.mpg", "google")])
+            # El mismo archivo sí se puede volver a anotar
+            self.assertTrue(cat.registrar(origen="takeout/a.mpg", destino="2008/a.mp4",
+                                          fuente_fecha="google", **self.FILA))
+            # Si se borró a mano, la fila pasa a quien lo vuelva a traer
+            (self.bib / "2008" / "a.mp4").unlink()
+            self.assertTrue(cat.registrar(origen="VideoLog/a.mpg", destino="2011/a.mp4",
+                                          fuente_fecha="archivo", **self.FILA))
+            self.assertEqual(self.filas(cat), [("2011/a.mp4", "VideoLog/a.mpg", "archivo")])
+
+    def test_ni_la_de_una_que_esta_en_la_papelera(self):
+        from exportador.limpieza import Limpieza
+        with Catalogo(self.bib) as cat:
+            cat.registrar(origen="takeout/a.mpg", destino="2008/a.mp4", fuente_fecha="google",
+                          **self.FILA)
+        Limpieza(self.bib).mover_a_papelera("2008/a.mp4", "prueba")
+        with Catalogo(self.bib) as cat:
+            self.assertFalse(cat.registrar(origen="VideoLog/a.mpg", destino="2011/a.mp4",
+                                           fuente_fecha="archivo", **self.FILA))
+            self.assertEqual(self.filas(cat), [("2008/a.mp4", "takeout/a.mpg", "google")])
+
+
 class UriSoloLectura(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "las rutas de red \\\\equipo\\carpeta son de Windows")
     def test_carpeta_de_red_sin_equipo_como_autoridad(self):

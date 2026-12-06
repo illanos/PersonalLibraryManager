@@ -153,7 +153,7 @@ Mueve o renombra archivos ya importados, solo dentro de la biblioteca, y actuali
 
 Añadir a una biblioteca otra colección sin repetir fotos ni vídeos
 
-Añade a una biblioteca las fotos y vídeos de otra colección (otra biblioteca del exportador o cualquier carpeta). Compara por días: lo que ya está no se añade y, de dos copias iguales, se queda la de más calidad; la peor va a la papelera de la biblioteca (restaurable). La colección solo se lee.
+Añade a una biblioteca las fotos y vídeos de otra colección (otra biblioteca del exportador o cualquier carpeta). Lo idéntico (mismo MD5) a algo de la biblioteca ya está, sea cual sea su fecha; lo demás se compara por días: lo que ya está no se añade y, de dos copias iguales, se queda la de más calidad; la peor va a la papelera de la biblioteca (restaurable). La colección solo se lee.
 
 `python -m exportador fusionar <coleccion>`
 
@@ -163,7 +163,7 @@ Añade a una biblioteca las fotos y vídeos de otra colección (otra biblioteca 
 | `--destino` CARPETA *(obligatoria)* | — | Biblioteca a la que se añade (debe existir) |
 | `--simular` | no | Muestra qué haría sin tocar nada (el informe CSV va a la carpeta temporal del sistema) |
 | `--umbral` N | `5` | Bits de diferencia (0-12, de 128) para considerar dos fotos la misma (por defecto 5: copias recomprimidas o reducidas). Más = más agresivo |
-| `--margen-dias` N | `1` | Días antes y después con los que se compara cada foto o vídeo (por defecto 1, por medianoche y zonas horarias; 0 = el mismo día) |
+| `--margen-dias` N | `1` | Días antes y después con los que se compara cada foto o vídeo (por defecto 1, por medianoche y zonas horarias; 0 = el mismo día). Lo idéntico se reconoce sin mirar la fecha |
 | `--max-lado` N | `3200` | Límite de la exportación en fotos: las más grandes se exportan reducidas al añadirlas, como al importar, y se comparan ya reducidas (0 = copiarlas siempre tal cual; por defecto 3200) |
 | `--max-lado-video` N | `1920` | Límite de la exportación en vídeos: los más grandes se recodifican al añadirlos, como al importar (0 = tal cual; por defecto 1920) |
 | `--calidad` N | `88` | Calidad al reducir o convertir una foto (por defecto 88) |

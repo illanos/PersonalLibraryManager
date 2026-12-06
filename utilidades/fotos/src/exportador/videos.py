@@ -586,6 +586,9 @@ def procesar_videos(origen: Path, destino: Path, simular: bool,
                         danado(ruta, st, *diagnostico)
                         continue
                     digest = hash_archivo(ruta)
+                    if catalogo.hash_descartado(digest):   # quitado a mano o al fusionar
+                        stats["descartadas"] = stats.get("descartadas", 0) + 1
+                        continue
                     fila = catalogo.buscar_por_hash(digest)
                 if fila is not None:
                     stats["ya_importados"] += 1

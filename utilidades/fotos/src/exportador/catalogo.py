@@ -210,19 +210,40 @@ class Catalogo:
                 (nuevo, fecha, fuente, viejo))
             self._db.commit()
 
-    def registrar(self, **campos):
+    def registrar(self, **campos) -> bool:
+        """Anota un archivo de la biblioteca. La clave es el MD5 del origen (`hash`): una
+        fila nunca pisa la de otro archivo con el mismo `hash` que sigue en la biblioteca
+        o en su papelera, que se quedaría sin catálogo (sin su origen ni de dónde salió su
+        fecha). Entonces no anota nada y devuelve False; quien importa ya evita que pase
+        buscando antes por MD5 (`buscar_por_hash`, `hash_descartado`)."""
         if self.simular:
-            return
+            return True
         campos = {k: v for k, v in campos.items()
                   if k in self.columnas or k == "importado"}
         campos.setdefault("importado", datetime.now().isoformat(timespec="seconds"))
         columnas = ", ".join(campos)
         marcas = ", ".join("?" * len(campos))
         with self._lock:
+            previa = self._db.execute("SELECT destino FROM archivos WHERE hash = ?",
+                                      (campos.get("hash"),)).fetchone()
+            if previa is not None and previa["destino"] != campos.get("destino") \
+                    and self._ocupada(previa["destino"]):
+                return False
             self._db.execute(
                 f"INSERT OR REPLACE INTO archivos ({columnas}) VALUES ({marcas})",
                 tuple(campos.values()))
             self._db.commit()
+        return True
+
+    def _ocupada(self, destino: str) -> bool:
+        """¿Sigue ese archivo en la biblioteca o en su papelera (de donde se puede restaurar)?"""
+        if (self.biblioteca / destino).exists():
+            return True
+        try:
+            return self._db.execute("SELECT 1 FROM papelera WHERE src = ?",
+                                    (destino,)).fetchone() is not None
+        except sqlite3.OperationalError:   # aún no hay papelera
+            return False
 
     def cerrar(self):
         self._db.close()

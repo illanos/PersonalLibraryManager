@@ -223,6 +223,66 @@ class Plan(unittest.TestCase):
         d = foto("d.jpg", "c", dhash="00" * 16, hash_original="h1")
         planificar([d], [], descartadas={"h1"})
         self.assertEqual(d.accion, "quitada")
+        # El mismo archivo que uno de la papelera, aunque sea de otro día
+        en_papelera = foto("y.jpg", "p", md5="m5", fecha=datetime(2008, 1, 1))
+        e = foto("e.jpg", "c", dhash="00" * 16, md5="m5", fecha=datetime(2012, 1, 1))
+        planificar([e], [], papelera=[en_papelera])
+        self.assertEqual((e.accion, e.como), ("quitada", fusionar.IDENTICO))
+
+    def test_el_mismo_archivo_sea_cual_sea_su_fecha(self):
+        # Importado de Google y convertido: su catálogo guarda el MD5 y el tamaño del original
+        en_bib = foto("2008/06-Junio/20080625_213502.mp4", tipo="video", bytes_=6_000_000,
+                      hash_original="m1", tamano_original=9_000_000, fuente="google",
+                      fecha=datetime(2008, 6, 25, 21, 35, 2))
+        # Ese mismo original en otra colección, con la fecha del día en que se copió. Aunque
+        # pareciera mejor (cámara), no lo sustituye: es el mismo archivo
+        c = foto("2009/ensayos/nobodies.mpg", "c", tipo="video", bytes_=9_000_000, md5="m1",
+                 camara=True, convertir=True, fuente="archivo",
+                 fecha=datetime(2011, 2, 27, 17, 15, 8))
+        planificar([c], [en_bib])
+        self.assertEqual((c.accion, c.pareja, c.como),
+                         ("ya_esta", en_bib, fusionar.IDENTICO_AL_ORIGINAL))
+        self.assertIn("sea cual sea su fecha", fusionar._detalle_accion(c))
+        # Byte a byte igual que el archivo de la biblioteca
+        en_bib.md5 = "m0"
+        tal_cual = foto("copia.mp4", "c", tipo="video", bytes_=6_000_000, md5="m0",
+                        fecha=datetime(2015, 1, 1))
+        planificar([tal_cual], [en_bib])
+        self.assertEqual((tal_cual.accion, tal_cual.como), ("ya_esta", fusionar.IDENTICO))
+        # Mismo tamaño, pero otro contenido: no
+        otra = foto("otra.mpg", "c", tipo="video", bytes_=9_000_000, md5="m2",
+                    fecha=datetime(2011, 2, 27))
+        planificar([otra], [en_bib])
+        self.assertEqual(otra.accion, "anadir")
+        # Y al revés: la de la colección (otra biblioteca) se hizo de un original idéntico
+        # a un archivo de la biblioteca
+        original = foto("2012/x.jpg", bytes_=80_000, md5="m3", fecha=datetime(2012, 3, 3))
+        de_google = foto("google/x.jpg", "c", bytes_=50_000, hash_original="m3",
+                         tamano_original=80_000, fecha=datetime(2019, 1, 1))
+        planificar([de_google], [original])
+        self.assertEqual((de_google.accion, de_google.como),
+                         ("ya_esta", fusionar.ORIGINAL_IDENTICO))
+
+    def test_de_dos_copias_identicas_en_la_coleccion_entra_la_de_fecha_mas_fiable(self):
+        def copias(rel_vieja, rel_copiada):
+            vieja = foto(rel_vieja, "c", md5="m4", fuente="archivo",
+                         fecha=datetime(2007, 7, 8, 19, 28, 36))
+            copiada = foto(rel_copiada, "c", md5="m4", fuente="archivo",
+                           fecha=datetime(2011, 2, 27, 17, 17, 8))
+            return vieja, copiada
+        # Se mire antes una u otra (van por calidad y, si empatan, por su ruta): la fecha
+        # más antigua, porque la otra es la del día en que se copió
+        for rels in (("2006/jedi.avi", "2008/raw/jedi.avi"), ("2008/raw/jedi.avi", "2006/jedi.avi")):
+            vieja, copiada = copias(*rels)
+            planificar([vieja, copiada], [])
+            self.assertEqual((vieja.accion, copiada.accion, copiada.pareja, copiada.como),
+                             ("anadir", "repetida", vieja, fusionar.IDENTICO))
+        # Una fecha de los metadatos o del nombre gana a la del archivo, aunque sea posterior
+        vieja, copiada = copias("2006/jedi.avi", "2008/raw/jedi.avi")
+        copiada.fuente = "nombre"
+        planificar([vieja, copiada], [])
+        self.assertEqual((vieja.accion, copiada.accion), ("repetida", "anadir"))
+        self.assertIn("su fecha es más fiable", fusionar._detalle_accion(vieja))
 
 
 class ConArchivos(CasoConCarpeta):
@@ -280,6 +340,71 @@ class ConArchivos(CasoConCarpeta):
         planificar([c], [e])
         self.assertEqual(c.accion, "ya_esta")
         self.assertIn("bit", c.como)
+
+
+class MismoArchivo(CasoConCarpeta):
+    """El mismo archivo con fechas del archivo muy distintas (las del día en que se copió),
+    como en una colección de vídeos caseros: se reconoce sea cual sea su fecha, y la fila
+    del catálogo de la otra copia no se pierde."""
+
+    @staticmethod
+    def fechar(ruta: Path, fecha: datetime) -> Path:
+        os.utime(ruta, (fecha.timestamp(),) * 2)
+        return ruta
+
+    def copiar(self, origen: Path, destino: Path, fecha: datetime) -> Path:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(origen, destino)
+        return self.fechar(destino, fecha)
+
+    def en_biblioteca(self, bib: Path) -> list:
+        return [a for a in self.archivos(bib) if a[:4].isdigit()]
+
+    def test_identica_al_original_de_una_ya_importada(self):
+        bib, takeout, col = self.dir / "bib", self.dir / "takeout", self.dir / "col"
+        takeout.mkdir()
+        with Image.open(escena(self.dir / "tmp" / "e.jpg", 1)) as im:
+            im.save(takeout / "nobodies.tif")   # al importarla se convierte a JPEG
+        self.fechar(takeout / "nobodies.tif", datetime(2008, 6, 25, 21, 35, 2))
+        procesar_fotos(takeout, bib, False, OpcionesFotos(hilos=2))
+        [antes] = filas_catalogo(bib)
+        self.assertEqual((antes["destino"], antes["fuente_fecha"]),
+                         ("2008/06-Junio/20080625_213502.jpg", "archivo"))
+        # La misma, en otra colección y con la fecha del día en que se copió allí
+        self.copiar(takeout / "nobodies.tif", col / "2009" / "ensayos" / "nobodies.tif",
+                    datetime(2011, 2, 27, 17, 15, 8))
+        huella_col = huella(col)
+        stats = fusionar.fusionar(col, bib, False, OpcionesFusion(hilos=2))
+        self.assertEqual((stats["anadidas"], stats["sustituidas"], stats["ya_estaban"],
+                          stats["errores"]), (0, 0, 1, 0))
+        self.assertIn(fusionar.IDENTICO_AL_ORIGINAL, self.consola.getvalue())
+        self.assertEqual(self.en_biblioteca(bib), ["2008/06-Junio/20080625_213502.jpg"])
+        # Su fila del catálogo sigue intacta: con su origen y de dónde salió su fecha
+        self.assertEqual(filas_catalogo(bib), [antes])
+        self.assertEqual(huella(col), huella_col)
+
+    def test_de_dos_copias_identicas_entra_una_con_la_fecha_mas_antigua(self):
+        bib, col = self.dir / "bib", self.dir / "col"
+        bib.mkdir()
+        vieja = self.fechar(escena(col / "2006" / "jedi2-05-08-06.jpg", 2),
+                            datetime(2007, 7, 8, 19, 28, 36))
+        self.copiar(vieja, col / "2008" / "jedi 2" / "raw" / "jedi2-05-08-06.jpg",
+                    datetime(2011, 2, 27, 17, 17, 8))
+        stats = fusionar.fusionar(col, bib, False, OpcionesFusion(hilos=2))
+        self.assertEqual((stats["anadidas"], stats["repetidas"], stats["errores"]), (1, 1, 0))
+        destino = "2007/07-Julio/20070708_192836.jpg"
+        self.assertEqual(self.en_biblioteca(bib), [destino])
+        [fila] = filas_catalogo(bib)
+        self.assertEqual((fila["destino"], Path(fila["origen"]).parent.name, fila["fuente_fecha"]),
+                         (destino, "2006", "archivo"))
+        [descarte] = filas_catalogo(bib, "descartes")
+        self.assertEqual((Path(descarte["origen"]).parent.name, descarte["referencia"]),
+                         ("raw", destino))
+        self.assertIn("su fecha es más fiable", descarte["detalle"])
+        # La siguiente fusión no repite nada
+        stats = fusionar.fusionar(col, bib, False, OpcionesFusion(hilos=2))
+        self.assertEqual((stats["anadidas"], stats["ya_fusionadas"], stats["ya_comparadas"]),
+                         (0, 1, 1))
 
 
 class Fotos(CasoConCarpeta):
