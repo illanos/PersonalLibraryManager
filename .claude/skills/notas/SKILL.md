@@ -6,7 +6,8 @@ description: Experta en usar Notas (el paquete Python `notas`, en `utilidades/no
 # Notas: guía de uso
 
 Libreta personal en local: notas de texto, imágenes y notas de voz, agrupadas por categorías. Todo
-se guarda en una carpeta del usuario (el **cuaderno**), fuera del repositorio, y no sale del equipo.
+se guarda en una carpeta del usuario (el **cuaderno**), fuera del repositorio, y no sale del equipo
+(con `abrir --tailscale` se pueden abrir desde el móvil, pero siguen guardadas solo ahí).
 
 ## 1. Cómo ejecutarlo
 
@@ -32,6 +33,7 @@ plano, o dile al usuario que use `notas.bat`.
 | El usuario quiere… | Comando |
 |---|---|
 | Abrir la página | `abrir` (`--puerto`, `--sin-navegador`) |
+| Abrirla desde el móvil fuera de casa | `abrir --tailscale` (ver abajo; `--nueva-clave` cambia la clave) |
 | Apuntar algo | `nueva "texto" --titulo "Título" --categoria Casa` (`--color`, `--fijar`) |
 | Apuntar un texto largo | `nueva - --titulo "Título"`, con el texto por la entrada estándar |
 | Guardar una imagen o un audio | `nueva "pie" --adjunto foto.jpg`, o `editar ID --adjunto audio.m4a` |
@@ -65,6 +67,22 @@ Detalles útiles:
   quién se compartieron, si tenían recordatorio, el archivo del que salieron. Se buscan igual que el texto.
 - Adjuntos: JPG, PNG, GIF, WebP, AVIF, BMP; MP3, M4A, AAC, OGG, OPUS, WAV, FLAC, WebM. Se copian (el
   original no se toca). Las HEIC del iPhone no: hay que pasarlas a JPEG.
+
+### Desde fuera de casa (Tailscale)
+
+`abrir --tailscale` deja abrir las notas desde los equipos del usuario que tengan Tailscale (el
+móvil, otro ordenador), estén donde estén, sin abrir nada a internet. Hace falta Tailscale instalado
+y conectado en el equipo de las notas y en el móvil, con la misma cuenta.
+
+- Escribe la dirección para el móvil, `https://<equipo>.<tailnet>.ts.net:8443/?clave=…`. La clave
+  queda guardada en el cuaderno (`clave-red.txt`) y en una cookie del móvil; `--nueva-clave` la
+  cambia y el móvil tiene que volver a abrir la dirección completa.
+- La primera vez escribe también la orden de Tailscale (`tailscale serve …`) que las publica en su
+  red, para que el usuario la lance una vez en ese equipo. Es una configuración de Tailscale que se
+  queda puesta: no la lances tú sin que lo pida.
+- Va con HTTPS, así que desde el móvil también se pueden grabar notas de voz. Desde fuera no se puede
+  vaciar la papelera, eliminar para siempre (salvo una nota vacía) ni descargar la copia completa.
+- Si las notas ya estaban abiertas sin `--tailscale`, hay que cerrarlas y volver a abrirlas.
 
 ### Importar de Google Keep
 
@@ -102,6 +120,9 @@ etiquetas (categorías), color, fijada, archivada, papelera, fechas, imágenes y
 | `Este cuaderno es de una versión más nueva` | Actualizar el repositorio (`git pull`) |
 | «La nota ha cambiado en otra ventana» | Alguien la editó a la vez: vuelve a leerla con `ver` y repite |
 | La página no graba | Permiso del micrófono en el icono de la barra de direcciones, u otro programa usándolo |
+| `No se puede usar --tailscale: …` | Lo que dice: instalar Tailscale, entrar con la cuenta o activar MagicDNS |
+| Desde el móvil, «Falta la clave» | Abrir la dirección completa, con `?clave=`, que escribió `abrir --tailscale` |
+| Desde el móvil no carga nada | Falta `tailscale serve` (la orden que escribió `abrir --tailscale`), o el móvil no tiene Tailscale conectado |
 | `No hay notas de Google Keep en…` | La carpeta no es la del Takeout, o sigue en ZIP: hay que descomprimirlo |
 | No se ven miniaturas (va lento con muchas fotos) | `pip install Pillow` |
 

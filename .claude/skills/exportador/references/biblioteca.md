@@ -154,6 +154,11 @@ por qué gana una y qué metadatos gana.
 - Con `--https` además (casilla *HTTPS (candado)* en el panel; requiere `cryptography`), va
   cifrada con una CA de casa que solo vale para IP privadas (`<datos>/https/`). Cada equipo la
   instala una vez desde `http://<IP>:<puerto>/certificado.html?clave=…`.
+- Con `--servir --tailscale`, también fuera de casa desde los equipos de Tailscale del usuario:
+  `https://<equipo>.<tailnet>.ts.net/galeria.html?clave=…`, con la misma clave y los mismos
+  permisos que desde otro equipo de casa. El servidor sigue solo en 127.0.0.1: lo publica
+  `tailscale serve`, con una orden que el usuario lanza una vez (la consola la escribe si falta;
+  no la lances tú sin que lo pida). No se ve desde internet.
 
 ## 8. Carpeta de datos del programa
 

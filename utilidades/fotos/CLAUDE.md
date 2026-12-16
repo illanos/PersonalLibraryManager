@@ -24,6 +24,7 @@ audios. Interfaces: línea de comandos, panel web y galería web.
 | La galería: índice, miniaturas / página / servidor | `galeria.py` / `plantillas/galeria.html` / `servidor.py` |
 | Descargar o compartir varias desde la galería | `plantillas/galeria.html` (selección, compartir por tandas), `servidor.py` (`/api/descarga`) y `zip_seleccion.py` |
 | Verla desde otros equipos (modo red, HTTPS y su certificado) | `servidor.py`, `certificados.py`, `plantillas/certificado.html` |
+| Verla fuera de casa (Tailscale) | `servidor.py` (`_por_tailscale`, `avisar_tailscale`) y `tailscale.py` (igual que el de `utilidades/notas`) |
 | Caras y lugares | `caras.py`, `lugares.py` (datos descargados con `descargas.py`) |
 | El panel | `panel.py` y `plantillas/panel.html` |
 

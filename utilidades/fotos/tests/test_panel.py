@@ -361,6 +361,12 @@ class Http(CasoConCarpeta):
     def test_solo_local(self):
         estado, _ = self.pedir("GET", "/api/esquema", cabeceras={"Host": "evil.example"})
         self.assertEqual(estado, 403)
+        for cabecera in ("X-Forwarded-For", "Cf-Connecting-IP"):   # un túnel delante del panel
+            with self.subTest(cabecera=cabecera):
+                estado, _ = self.pedir("GET", "/api/esquema", cabeceras={cabecera: "203.0.113.9"})
+                self.assertEqual(estado, 403)
+                estado, _ = self.pedir("POST", "/api/detener", {}, {cabecera: "203.0.113.9"})
+                self.assertEqual(estado, 403)
         estado, _ = self.pedir("POST", "/api/detener", {}, {"Origin": "http://evil.example"})
         self.assertEqual(estado, 403)
         estado, _ = self.pedir("POST", "/api/detener", {}, {"Content-Type": "text/plain"})

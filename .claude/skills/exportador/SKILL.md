@@ -77,6 +77,7 @@ los scripts de esta skill) tampoco la necesitan.
 | Ver y explorar la biblioteca (buscar, favoritos, caras, lugares) | `galeria <biblioteca> --servir` |
 | Descargar varias fotos de una vez o mandarlas por WhatsApp/Telegram desde el móvil | En la galería, *Seleccionar* (o mantener pulsada una foto) → *Descargar* (.zip) o *Compartir*; compartir desde el móvil necesita `--red --https` |
 | Verla desde el móvil u otro ordenador de casa (solo red local) | `galeria <biblioteca> --servir --red`, o *Ver en otros equipos* en el panel |
+| Verla desde el móvil fuera de casa | `galeria <biblioteca> --servir --tailscale` (Tailscale en ese equipo y en el móvil; la primera vez el usuario lanza la orden `tailscale serve …` que escribe) |
 | Que salga el candado (HTTPS) en esos equipos | Añadir `--https` (o la casilla *HTTPS* del panel); cada equipo instala una vez el certificado desde `…/certificado.html` |
 | Quitar copias repetidas (sobre todo WhatsApp) | `galeria <biblioteca> --servir` → botón *Limpiar repetidas* |
 | Separar WhatsApp o arreglar nombres sin hora en una biblioteca antigua | `reorganizar <biblioteca> --whatsapp --fechas-aproximadas` |

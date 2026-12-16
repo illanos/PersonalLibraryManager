@@ -694,5 +694,187 @@ class ClaveRed(CasoConCarpeta):
         self.assertFalse(ruta.with_name(ruta.name + ".part").exists())
 
 
+TS = "equipo.tailnet-1234.ts.net"
+# Lo que añade tailscale serve al reenviar una petición de otro equipo de la tailnet
+DE_TAILSCALE = {"Host": TS, "X-Forwarded-For": "100.101.102.103", "X-Forwarded-Host": TS,
+                "X-Forwarded-Proto": "https", "Tailscale-User-Login": "ana@example.com"}
+
+
+class ServidorPorTailscale(CasoConCarpeta):
+    """`tailscale serve` llega a 127.0.0.1 con el nombre de la tailnet en el Host y sus
+    cabeceras de proxy: se simula pidiendo así a un servidor de verdad."""
+
+    def setUp(self):
+        super().setUp()
+        (self.dir / "galeria.html").write_text("<p>galería</p>", encoding="utf-8")
+        (self.dir / "video.mp4").write_bytes(bytes(range(256)))
+        (self.dir / ".exportador").mkdir()
+        (self.dir / ".exportador" / "catalogo.sqlite").write_bytes(b"SQLite")
+        self.servidor = self.arrancar(tailscale=TS.upper())
+        self.puerto = self.servidor.server_address[1]
+
+    def arrancar(self, **opciones):
+        s = crear_servidor(self.dir, puerto=0, intentos=1, **opciones)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        return s
+
+    def pedir(self, metodo, ruta, cuerpo=None, cabeceras=None, con_clave=True, puerto=None):
+        base = dict(DE_TAILSCALE)
+        puerto = puerto or self.puerto
+        if con_clave:
+            base["Cookie"] = f"exportador_clave_{puerto}={self.servidor.clave}"
+        base.update(cabeceras or {})
+        conexion = http.client.HTTPConnection("127.0.0.1", puerto, timeout=5)
+        conexion.request(metodo, ruta, body=cuerpo,
+                         headers={k: v for k, v in base.items() if v is not None})
+        respuesta = conexion.getresponse()
+        datos = respuesta.read()
+        conexion.close()
+        return respuesta, datos
+
+    def test_escucha_solo_en_este_equipo(self):
+        self.assertEqual(self.servidor.server_address[0], "127.0.0.1")
+        self.assertFalse(self.servidor.red)
+        self.assertEqual(self.servidor.tailscale, TS)
+        self.assertEqual(self.servidor.clave, servidor.clave_red(self.dir))
+
+    def test_sin_clave_no_entra(self):
+        for ruta in ("/galeria.html", "/galeria.html?clave=otra", "/video.mp4"):
+            with self.subTest(ruta=ruta):
+                r, _ = self.pedir("GET", ruta, con_clave=False)
+                self.assertEqual(r.status, 403)
+
+    def test_la_clave_queda_en_una_cookie_segura(self):
+        with mock.patch("builtins.print") as imprimir:
+            r, datos = self.pedir("GET", f"/galeria.html?clave={self.servidor.clave}",
+                                  con_clave=False)
+        self.assertEqual((r.status, datos), (200, "<p>galería</p>".encode()))
+        galleta = r.getheader("Set-Cookie")
+        for trozo in (f"={self.servidor.clave}", "HttpOnly", "SameSite=Strict", "Secure"):
+            self.assertIn(trozo, galleta)
+        self.assertIn("100.101.102.103 (ana@example.com, por Tailscale)",
+                      imprimir.call_args[0][0])
+        r, datos = self.pedir("GET", "/video.mp4", cabeceras={"Range": "bytes=10-19"})
+        self.assertEqual((r.status, datos), (206, bytes(range(10, 20))))
+
+    def test_permisos_de_otro_equipo(self):
+        for ruta in ("/", "/limpiar.html", "/api/limpieza/grupos", "/.exportador/clave-red.txt",
+                     "/.exportador/catalogo.sqlite"):
+            with self.subTest(ruta=ruta):
+                r, _ = self.pedir("GET", ruta)
+                self.assertEqual(r.status, 403)
+        json_ = {"Content-Type": "application/json", "Origin": f"https://{TS}"}
+        r, _ = self.pedir("POST", "/api/favoritos", b'["video.mp4"]', json_)
+        self.assertEqual(r.status, 200)
+        r, _ = self.pedir("POST", "/api/favoritos", b'["x"]',
+                          {**json_, "Origin": "https://evil.example"})
+        self.assertEqual(r.status, 403)
+
+    def test_solo_con_el_nombre_de_la_tailnet(self):
+        for host in ("otro.tailnet-1234.ts.net", f"{TS}.evil.example", "evil.example", ""):
+            with self.subTest(host=host):
+                r, _ = self.pedir("GET", "/galeria.html", cabeceras={"Host": host})
+                self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html", cabeceras={"Host": f"{TS}:8443"})
+        self.assertEqual(r.status, 200)
+
+    def test_lo_reenviado_nunca_cuenta_como_este_equipo(self):
+        local = {nombre: None for nombre in DE_TAILSCALE}
+        local["Host"] = f"127.0.0.1:{self.puerto}"
+        r, _ = self.pedir("GET", "/limpiar.html", cabeceras=local, con_clave=False)
+        self.assertEqual(r.status, 200)                  # este equipo, como siempre
+        for cabecera in servidor.CABECERAS_PROXY:
+            with self.subTest(cabecera=cabecera):
+                r, _ = self.pedir("GET", "/limpiar.html", cabeceras={**local, cabecera: "1"})
+                self.assertEqual(r.status, 403)
+        otro = self.arrancar().server_address[1]         # sin --tailscale: cloudflared, nginx…
+        local["Host"] = f"127.0.0.1:{otro}"
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False, puerto=otro,
+                          cabeceras={**local, "X-Forwarded-For": "203.0.113.9"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.pedir("GET", "/galeria.html", con_clave=False, puerto=otro)
+        self.assertEqual(r.status, 403)                  # Host de la tailnet sin --tailscale
+
+    def test_con_https_de_casa_no_la_manda_a_https(self):
+        self.servidor.tls = object()        # tailscale serve ya la cifra y habla HTTP aquí
+        r, _ = self.pedir("GET", "/galeria.html")
+        self.assertEqual(r.status, 200)
+
+    def test_junto_al_modo_red(self):
+        with mock.patch.object(servidor, "DIRECCION_RED", "127.0.0.1"):
+            s = self.arrancar(red=True, tailscale=TS)
+        self.assertTrue(s.red)
+        self.assertEqual((s.tailscale, s.clave), (TS, self.servidor.clave))
+        r, _ = self.pedir("GET", "/galeria.html", puerto=s.server_address[1])
+        self.assertEqual(r.status, 200)
+
+    def test_avisa_de_la_direccion_y_de_como_publicarla(self):
+        from exportador import tailscale
+        for publicado, esperado in ((None, f"https://{TS}/galeria.html?clave="),
+                                    (8443, f"https://{TS}:8443/galeria.html?clave=")):
+            with self.subTest(publicado=publicado), \
+                    mock.patch.object(tailscale, "puerto_publicado", return_value=publicado), \
+                    mock.patch("builtins.print") as imprimir:
+                servidor.avisar_tailscale(self.servidor)
+            salida = "\n".join(str(c.args[0]) for c in imprimir.call_args_list)
+            self.assertIn(esperado + self.servidor.clave, salida)
+            orden = f"tailscale serve --bg --https=443 http://127.0.0.1:{self.puerto}"
+            self.assertEqual(orden in salida, publicado is None)
+
+
+class OrdenTailscale(unittest.TestCase):
+    """tailscale.py, sin Tailscale instalado: se sustituye la orden por otra."""
+
+    def setUp(self):
+        from exportador import tailscale
+        self.ts = tailscale
+
+    def responde(self, salida):
+        return mock.patch.object(self.ts, "_ejecutar", return_value=salida)
+
+    def test_nombre_del_equipo(self):
+        estado = {"BackendState": "Running", "Self": {"DNSName": "Equipo.tailnet-1234.ts.net."}}
+        with self.responde(json.dumps(estado)):
+            self.assertEqual(self.ts.nombre_equipo(), TS)
+        for malo in ({"BackendState": "NeedsLogin", "Self": {"DNSName": TS + "."}},
+                     {"BackendState": "Running", "Self": {"DNSName": ""}},
+                     {"BackendState": "Running"}, []):
+            with self.subTest(malo=malo), self.responde(json.dumps(malo)):
+                self.assertRaises(self.ts.ErrorTailscale, self.ts.nombre_equipo)
+        with self.responde("no es JSON"):
+            self.assertRaises(self.ts.ErrorTailscale, self.ts.nombre_equipo)
+
+    def test_sin_tailscale_o_si_falla(self):
+        with mock.patch.object(self.ts, "ejecutable", return_value=None):
+            with self.assertRaisesRegex(self.ts.ErrorTailscale, "tailscale.com/download"):
+                self.ts.nombre_equipo()
+            self.assertIsNone(self.ts.puerto_publicado(TS, 8080))
+        with mock.patch.object(self.ts, "ejecutable", return_value=sys.executable):
+            self.assertEqual(self.ts._ejecutar("-c", "print('hola')").strip(), "hola")
+            with self.assertRaisesRegex(self.ts.ErrorTailscale, "fallado: mal"):
+                self.ts._ejecutar("-c", "import sys; sys.exit('mal')")
+
+    def test_si_ya_esta_publicada(self):
+        config = {"TCP": {"8443": {"HTTPS": True}},
+                  "Web": {f"{TS}:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8080"}}},
+                          f"{TS}:443": {"Handlers": {"/fotos": {"Proxy": "http://127.0.0.1:8081"}}},
+                          "otro.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8082"}}}}}
+        with self.responde(json.dumps(config)):
+            self.assertEqual(self.ts.puerto_publicado(TS, 8080), 8443)
+            for puerto in (8081, 8082, 9000):      # en una subcarpeta, de otro nombre o no está
+                self.assertIsNone(self.ts.puerto_publicado(TS, puerto))
+        for salida in ("", "{}", "no es JSON", '{"Web": []}'):
+            with self.subTest(salida=salida), self.responde(salida):
+                self.assertIsNone(self.ts.puerto_publicado(TS, 8080))
+
+    def test_orden_y_direccion(self):
+        self.assertEqual(self.ts.orden_publicar(8081),
+                         "tailscale serve --bg --https=443 http://127.0.0.1:8081")
+        self.assertEqual(self.ts.direccion(TS, 443, "galeria.html"), f"https://{TS}/galeria.html")
+        self.assertEqual(self.ts.direccion(TS, 8443), f"https://{TS}:8443/")
+
+
 if __name__ == "__main__":
     unittest.main()

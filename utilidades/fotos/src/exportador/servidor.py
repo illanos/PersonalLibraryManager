@@ -20,6 +20,12 @@ Sobre el servidor estático de Python añade lo que una galería necesita:
   - HTTPS (`https=True`, `--red --https`), con la CA propia de certificados.py: HTTP y
     HTTPS por el mismo puerto (una conexión TLS empieza por 0x16). A los demás equipos se
     les manda a https://, salvo la página que explica cómo instalar el certificado.
+  - Tailscale (`tailscale="equipo.tailnet.ts.net"`, `--servir --tailscale`): para verla
+    desde fuera de casa. Sigue escuchando solo en 127.0.0.1; `tailscale serve` la publica
+    en la tailnet del usuario con HTTPS y reenvía aquí cada petición con ese nombre en el
+    Host. Esas peticiones se tratan como de otro equipo: clave y los mismos permisos que el
+    modo red. Una petición reenviada por un proxy (cabeceras X-Forwarded-…) que no llegue
+    con ese nombre no se atiende nunca como si fuera de este equipo.
   - Descargar de una vez lo seleccionado en la galería: `POST /api/descarga` con las rutas
     da una dirección secreta (`/api/descarga/<id>`, vale una hora) que manda un ZIP escrito
     al vuelo (zip_seleccion.py). Solo entra lo que se podría abrir suelto: lo mismo desde
@@ -80,6 +86,10 @@ _RE_CLAVE = re.compile(r"[A-Za-z0-9_-]{16,64}")
 EXTENSIONES_PRIVADAS = (".sqlite", ".sqlite-wal", ".sqlite-shm", ".sqlite-journal", ".db",
                         ".part")
 DURACION_COOKIE = 365 * 24 * 3600
+# Las pone un proxy (tailscale serve, cloudflared, nginx…): la petición viene de otro equipo
+# aunque llegue desde 127.0.0.1. Un navegador no las manda nunca por su cuenta.
+CABECERAS_PROXY = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded",
+                   "X-Real-IP", "Tailscale-User-Login", "Cf-Connecting-IP")
 
 
 def _es_local(nombre_host: str) -> bool:
@@ -170,7 +180,12 @@ class SoloLocal:
     """Comprobaciones comunes a los servidores locales (galería y panel)."""
 
     def _host_valido(self) -> bool:
-        return _es_local(_nombre_host(self.headers.get("Host", "")))
+        """Host local y sin cabeceras de proxy (lo reenviado viene de otro equipo)."""
+        return _es_local(_nombre_host(self.headers.get("Host", ""))) and not self._reenviada()
+
+    def _reenviada(self) -> bool:
+        """La ha reenviado un proxy: viene de otro equipo aunque llegue desde 127.0.0.1."""
+        return any(self.headers.get(cabecera) is not None for cabecera in CABECERAS_PROXY)
 
     def _origen_valido(self) -> bool:
         origen = self.headers.get("Origin")
@@ -208,7 +223,7 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         if self._poner_cookie:
             self._poner_cookie = False
-            segura = "; Secure" if self._cifrada() else ""
+            segura = "; Secure" if self._cifrada() or self._por_tailscale() else ""
             self.send_header("Set-Cookie", f"{self._nombre_cookie()}={self.server.clave}; "
                              f"Max-Age={DURACION_COOKIE}; Path=/; HttpOnly; SameSite=Strict"
                              f"{segura}")
@@ -217,8 +232,26 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
     # --- quién puede entrar ---
 
     def _remoto(self) -> bool:
-        """En modo red, la petición viene de otro equipo (no de este)."""
+        """La petición viene de otro equipo: de la red de casa (modo red) o por Tailscale."""
+        if self._por_tailscale():
+            return True
         return getattr(self.server, "red", False) and not _es_local(self.client_address[0])
+
+    def _por_tailscale(self) -> bool:
+        """Llega por `tailscale serve`: a 127.0.0.1 y con el nombre del equipo en la tailnet."""
+        nombre = getattr(self.server, "tailscale", None)
+        return bool(nombre) and _es_local(self.client_address[0]) \
+            and _nombre_host(self.headers.get("Host", "")) == nombre
+
+    def _quien(self) -> str:
+        """Desde dónde llega, para el aviso de la consola (por Tailscale, la IP y el usuario
+        que pone tailscale serve, que quita los que mande el cliente)."""
+        if not self._por_tailscale():
+            return self.client_address[0]
+        limpio = functools.partial(re.sub, r"[^\w.@:+-]", "")
+        ip = limpio((self.headers.get("X-Forwarded-For") or "").split(",")[-1])[:64] or "?"
+        usuario = limpio(self.headers.get("Tailscale-User-Login") or "")[:120]
+        return f"{ip} ({usuario}, por Tailscale)" if usuario else f"{ip} (por Tailscale)"
 
     def _cifrada(self) -> bool:
         return isinstance(self.connection, ssl.SSLSocket)
@@ -227,6 +260,9 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         """Si la petición no se puede atender, responde (403, o a https://) y devuelve False."""
         if self._remoto():
             motivo = self._motivo_rechazo_remoto()
+        elif self._reenviada():
+            motivo = ("Petición reenviada desde otro equipo: abre la dirección que muestra el "
+                      "exportador")
         else:
             motivo = None if self._host_valido() else "Host no permitido"
         if motivo == A_HTTPS:
@@ -238,15 +274,20 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         return True
 
     def _motivo_rechazo_remoto(self):
-        """Por qué no se atiende a otro equipo de la red (None si se puede, A_HTTPS si
-        tiene que repetirla cifrada)."""
-        if not en_red_de_casa(self.client_address[0]):
+        """Por qué no se atiende a otro equipo de la red o de Tailscale (None si se puede,
+        A_HTTPS si tiene que repetirla cifrada)."""
+        # Por Tailscale ya está comprobado quién es (este equipo y el Host de la tailnet), y
+        # llega cifrada por tailscale serve: ni IP de casa ni certificado de casa
+        por_tailscale = self._por_tailscale()
+        if not por_tailscale and not en_red_de_casa(self.client_address[0]):
             return "Solo desde la red de casa"
-        if not en_red_de_casa(_nombre_host(self.headers.get("Host", ""))):
+        if not por_tailscale and not en_red_de_casa(_nombre_host(self.headers.get("Host", ""))):
             return "Host no permitido"
         ruta = self._ruta_peticion()
-        certificado = ruta in (RUTA_CERTIFICADO, RUTA_CA) and self.server.tls is not None
-        if self.server.tls is not None and not self._cifrada() and not certificado:
+        certificado = (ruta in (RUTA_CERTIFICADO, RUTA_CA) and self.server.tls is not None
+                       and not por_tailscale)
+        if self.server.tls is not None and not self._cifrada() and not certificado \
+                and not por_tailscale:
             return A_HTTPS
         if not self._clave_valida():
             return "Falta la clave: abre la dirección completa que muestra el exportador"
@@ -288,7 +329,7 @@ class ManejadorGaleria(SoloLocal, SimpleHTTPRequestHandler):
         en_url = parse_qs(urlsplit(self.path).query).get("clave", [""])[0]
         if self.command in ("GET", "HEAD") and _iguales(en_url, clave):
             self._poner_cookie = True
-            self.server.anotar_equipo(self.client_address[0])
+            self.server.anotar_equipo(self._quien())
             return True
         return False
 
@@ -608,6 +649,7 @@ class ServidorLocal(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
     red = False       # True: también otros equipos de casa, con `clave`
+    tailscale = None  # nombre del equipo en la tailnet: también por tailscale serve, con `clave`
     clave = None
     tls = None        # ssl.SSLContext: también HTTPS, por el mismo puerto
     ca_der = None     # el certificado de casa que se instala en los demás equipos
@@ -688,17 +730,23 @@ def ligar_local(manejador, puerto: int, intentos: int = 10,
 
 
 def crear_servidor(carpeta: Path, puerto: int = 8080, intentos: int = 10, red: bool = False,
-                   nueva_clave: bool = False, https: bool = False):
+                   nueva_clave: bool = False, https: bool = False, tailscale: str = None):
     """Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`.
 
     Con `red=True` también lo pueden abrir otros equipos de casa con la clave de la
     biblioteca (`nueva_clave=True` la cambia), y con `https=True` además cifrado con la CA
-    de casa (si falta cryptography, avisa y sigue por HTTP). Ver el docstring del módulo.
+    de casa (si falta cryptography, avisa y sigue por HTTP). Con `tailscale` (el nombre del
+    equipo en la tailnet, ver tailscale.py) también los equipos de Tailscale, con la misma
+    clave, a través de `tailscale serve`. Ver el docstring del módulo.
     """
     manejador = functools.partial(ManejadorGaleria, directory=str(carpeta))
-    if not red:
+    if not red and not tailscale:
         return ligar_local(manejador, puerto, intentos)
     clave = clave_red(carpeta, nueva=nueva_clave)
+    if not red:                        # solo Tailscale: tailscale serve llega por 127.0.0.1
+        servidor = ligar_local(manejador, puerto, intentos)
+        servidor.tailscale, servidor.clave = tailscale.lower(), clave
+        return servidor
     tls = ca_der = None
     if https:
         from . import certificados
@@ -709,18 +757,41 @@ def crear_servidor(carpeta: Path, puerto: int = 8080, intentos: int = 10, red: b
             print(certificados.MENSAJE_SIN_CRYPTOGRAPHY)
     servidor = ligar_local(manejador, puerto, intentos, direccion=DIRECCION_RED)
     servidor.red, servidor.clave, servidor.tls, servidor.ca_der = True, clave, tls, ca_der
+    servidor.tailscale = tailscale.lower() if tailscale else None
     return servidor
 
 
+def avisar_tailscale(servidor, pagina: str = "galeria.html"):
+    """Escribe la dirección de la galería en la tailnet y, si tailscale serve aún no la
+    publica, la orden para publicarla (una vez)."""
+    from . import tailscale as ts
+    local = servidor.server_address[1]
+    publicado = ts.puerto_publicado(servidor.tailscale, local)
+    enlace = ts.direccion(servidor.tailscale, publicado or ts.PUERTO_HTTPS, pagina)
+    print("Desde tus equipos con Tailscale, estés donde estés (la dirección lleva la clave):")
+    print(f"  {enlace}?clave={servidor.clave}")
+    if publicado is None:
+        print("Falta publicarla en tu tailnet. Hazlo una vez en este equipo (sigue al reiniciar):")
+        print(f"  {ts.orden_publicar(local)}")
+        print("  La primera vez Tailscale puede pedirte que actives los certificados HTTPS.")
+
+
 def servir(carpeta: Path, puerto: int = 8080, abrir_navegador: bool = True, red: bool = False,
-           nueva_clave: bool = False, https: bool = False):
+           nueva_clave: bool = False, https: bool = False, tailscale: str = None):
+    """Sirve la galería hasta Ctrl+C. `tailscale`: el nombre del equipo en la tailnet (lo
+    averigua la línea de comandos con tailscale.nombre_equipo antes de generar la galería)."""
     if https and not red:
         print("AVISO: --https solo se usa con --red (en este equipo no hace falta); se ignora.")
     servidor = crear_servidor(carpeta, puerto, red=red, nueva_clave=nueva_clave,
-                              https=https and red)
+                              https=https and red, tailscale=tailscale)
     url = f"http://127.0.0.1:{servidor.server_address[1]}/galeria.html"
-    if red:
+    if red or tailscale:
         print(f"Galería disponible en {url}  (Ctrl+C para detener)")
+    else:
+        print(f"Galería disponible en {url}  (solo desde este equipo; Ctrl+C para detener)")
+    if tailscale:
+        avisar_tailscale(servidor)
+    if red:
         enlaces = enlaces_red(servidor)
         if enlaces:
             print("Desde otros equipos de casa (solo la red local; la dirección lleva la clave):")
@@ -738,8 +809,6 @@ def servir(carpeta: Path, puerto: int = 8080, abrir_navegador: bool = True, red:
             print(f"  Huella SHA-256 del certificado: {huella(servidor.ca_der)}")
         print("Si en el otro equipo no carga, permite Python en el Firewall de Windows "
               "solo para redes privadas.")
-    else:
-        print(f"Galería disponible en {url}  (solo desde este equipo; Ctrl+C para detener)")
     if abrir_navegador:
         webbrowser.open(url)
     try:

@@ -47,7 +47,8 @@ PREFERENCIAS = CARPETA_DATOS / "panel.json"
 COMANDOS_PANEL = ("todo", "fotos", "videos", "audio", "galeria", "reorganizar", "fusionar")
 # El panel ya abre la galería por su cuenta (un servidor que no termina nunca no
 # cabe en una ejecución con principio y fin), también para otros equipos de casa
-NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador", "red", "nueva_clave", "https"}
+NO_EN_PANEL = {"help", "servir", "puerto", "sin_navegador", "red", "nueva_clave", "https",
+               "tailscale"}
 RANGOS = {_positivo: (0, None), _calidad: (1, 100), _umbral_fusion: (0, 12)}
 # Qué pedir cuando falta una carpeta obligatoria («Elige …»)
 CARPETAS_OBLIGATORIAS = {"origen": "la carpeta de origen",

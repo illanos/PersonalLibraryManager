@@ -247,6 +247,196 @@ class Puertos(CasoConServidor):
             srv.servir(self.c, self.puerto)
         abrir.assert_called_once_with(f"http://127.0.0.1:{self.puerto}/")
         self.assertIn("ya están abiertas", self.consola.getvalue())
+        self.assertNotIn("AVISO", self.consola.getvalue())
+        with unittest.mock.patch("webbrowser.open"):
+            srv.servir(self.c, self.puerto, tailscale=TS)
+        self.assertIn("AVISO: para usar --tailscale", self.consola.getvalue())
+
+
+TS = "equipo.tailnet-1234.ts.net"
+# Lo que añade tailscale serve al reenviar una petición de otro equipo de la tailnet
+DE_TAILSCALE = {"Host": f"{TS}:8443", "X-Forwarded-For": "100.101.102.103",
+                "X-Forwarded-Host": f"{TS}:8443", "X-Forwarded-Proto": "https",
+                "Tailscale-User-Login": "ana@example.com"}
+
+
+class PorTailscale(CasoConServidor):
+    """`tailscale serve` llega a 127.0.0.1 con el nombre de la tailnet en el Host y sus
+    cabeceras de proxy: se simula pidiendo así a un servidor de verdad."""
+
+    def setUp(self):
+        super().setUp()
+        self.servidor.tailscale = TS                 # como lo deja crear_servidor
+        self.servidor.clave = srv.clave_red(self.carpeta)
+
+    def remota(self, metodo, ruta, cuerpo=None, cabeceras=None, con_clave=True):
+        """(estado, cabeceras, cuerpo) como lo pediría la página abierta por Tailscale."""
+        todas = dict(DE_TAILSCALE)
+        if metodo != "GET":
+            todas["Origin"] = f"https://{TS}:8443"
+        if con_clave:
+            todas["Cookie"] = f"{srv.COOKIE_CLAVE}={self.servidor.clave}"
+        todas.update(cabeceras or {})
+        return self.pedir(metodo, ruta, cuerpo, todas, quitar=[k for k, v in todas.items() if v is None])
+
+    def remota_json(self, *args, **kwargs):
+        estado, _, cuerpo = self.remota(*args, **kwargs)
+        return estado, json.loads(cuerpo)
+
+    def test_crear_servidor(self):
+        s = srv.crear_servidor(self.c, 0, tailscale=TS.upper())
+        self.addCleanup(s.server_close)
+        self.assertEqual((s.server_address[0], s.tailscale, s.clave),
+                         ("127.0.0.1", TS, self.servidor.clave))
+        otra = srv.crear_servidor(self.c, 0, tailscale=TS, nueva_clave=True)
+        self.addCleanup(otra.server_close)
+        self.assertNotEqual(otra.clave, s.clave)
+        self.assertEqual((self.carpeta / srv.ARCHIVO_CLAVE).read_text().strip(), otra.clave)
+        sin = srv.crear_servidor(self.c, 0)
+        self.addCleanup(sin.server_close)
+        self.assertIsNone(sin.clave)
+
+    def test_sin_clave_no_entra(self):
+        for ruta in ("/", "/api/estado", "/api/notas", "/?clave=otra", "/?clave=%C3%B1"):
+            with self.subTest(ruta=ruta):
+                estado, _, cuerpo = self.remota("GET", ruta, con_clave=False)
+                self.assertEqual(estado, 403)
+                self.assertEqual(json.loads(cuerpo)["codigo"], "clave")
+                self.assertNotIn(srv.TOKEN.encode(), cuerpo)
+        estado, _ = self.remota_json("POST", f"/api/notas?clave={self.servidor.clave}",
+                                     {"titulo": "x"}, con_clave=False)
+        self.assertEqual(estado, 403)                # la clave en la dirección, solo al abrirla
+        self.assertEqual(self.titulos(), [])
+
+    def test_la_clave_queda_en_una_cookie_segura(self):
+        estado, cabeceras, cuerpo = self.remota("GET", f"/?clave={self.servidor.clave}",
+                                                con_clave=False)
+        self.assertEqual(estado, 200)
+        self.assertIn(b"/estaticos/notas.js", cuerpo)
+        galleta = cabeceras["Set-Cookie"]
+        for trozo in (f"{srv.COOKIE_CLAVE}={self.servidor.clave}", "HttpOnly", "Secure",
+                      "SameSite=Strict"):
+            self.assertIn(trozo, galleta)
+        self.assertIn("100.101.102.103 (ana@example.com)", self.consola.getvalue())
+        _, datos = self.remota_json("GET", "/api/estado")
+        self.assertEqual((datos["remoto"], datos["token"]), (True, srv.TOKEN))
+        self.assertFalse(self.json("GET", "/api/estado")[1]["remoto"])   # este equipo
+
+    def test_apuntar_grabar_y_ordenar_desde_fuera(self):
+        estado, n = self.remota_json("POST", "/api/notas", {"titulo": "Desde el móvil"})
+        self.assertEqual(estado, 201)
+        estado, _, _ = self.remota("POST", f"/api/notas/{n['id']}/adjuntos", wav(),
+                                   {"Content-Type": "audio/wav", "X-Nombre": "voz.wav"})
+        self.assertEqual(estado, 201)
+        self.assertEqual(self.remota_json("POST", "/api/lote",
+                                          {"ids": [n["id"]], "accion": "papelera"})[0], 200)
+        self.assertEqual(self.remota_json("POST", "/api/lote",
+                                          {"ids": [n["id"]], "accion": "restaurar"})[0], 200)
+        self.assertEqual(self.titulos(), ["Desde el móvil"])
+
+    def test_lo_que_solo_se_hace_en_este_equipo(self):
+        llena = self.c.crear("Importante")
+        vacia = self.c.crear("")
+        self.c.lote([llena["id"], vacia["id"]], "papelera")
+        for metodo, ruta, cuerpo in (("POST", "/api/papelera/vaciar", {"confirmar": "VACIAR"}),
+                                     ("GET", "/api/copia", None),
+                                     ("POST", "/api/lote", {"ids": [llena["id"]], "accion": "eliminar"}),
+                                     ("POST", "/api/lote", {"ids": [llena["id"], vacia["id"]],
+                                                            "accion": "eliminar"})):
+            with self.subTest(ruta=ruta, cuerpo=cuerpo):
+                estado, datos = self.remota_json(metodo, ruta, cuerpo)
+                self.assertEqual((estado, datos["codigo"]), (403, "remoto"))
+        self.assertEqual(len(self.c.listar("papelera")), 2)
+        # La nota nueva que se queda vacía sí se descarta (la página lo hace al cerrarla)
+        self.assertEqual(self.remota_json("POST", "/api/lote", {"ids": [vacia["id"]], "accion": "eliminar"}),
+                         (200, {"cambiadas": 1}))
+        self.assertEqual(self.titulos(vista="papelera"), ["Importante"])
+
+    def test_misma_proteccion_que_en_este_equipo(self):
+        n = self.c.crear("A")
+        for cabeceras in ({"Origin": "https://evil.example"}, {"Origin": f"https://{TS}"},
+                          {"Sec-Fetch-Site": "same-site"}, {srv.CABECERA_TOKEN: "otro"}):
+            with self.subTest(cabeceras=cabeceras):
+                estado, _, _ = self.remota("PATCH", f"/api/notas/{n['id']}", {"titulo": "x"}, cabeceras)
+                self.assertEqual(estado, 403)
+        self.assertEqual(self.remota("GET", "/api/notas", cabeceras={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.titulos(), ["A"])
+
+    def test_solo_con_el_nombre_de_la_tailnet(self):
+        for host in ("otro.tailnet-1234.ts.net:8443", f"{TS}.evil.example", "evil.example"):
+            with self.subTest(host=host):
+                self.assertEqual(self.remota("GET", "/api/estado", cabeceras={"Host": host})[0], 403)
+        self.assertEqual(self.remota("GET", "/api/estado", cabeceras={"Host": TS})[0], 200)
+
+    def test_lo_reenviado_nunca_cuenta_como_este_equipo(self):
+        for cabecera in srv.CABECERAS_PROXY:
+            with self.subTest(cabecera=cabecera):
+                estado, _, cuerpo = self.pedir("GET", "/api/estado", cabeceras={cabecera: "1"})
+                self.assertEqual(estado, 403)
+                self.assertNotIn(srv.TOKEN.encode(), cuerpo)
+        self.servidor.tailscale = None                # sin --tailscale: cloudflared, nginx…
+        self.assertEqual(self.remota("GET", "/api/estado")[0], 403)
+        self.assertEqual(self.pedir("GET", "/api/estado")[0], 200)
+
+    def test_clave_guardada_en_el_cuaderno(self):
+        ruta = self.carpeta / srv.ARCHIVO_CLAVE
+        self.assertEqual(ruta.read_text(encoding="utf-8").strip(), self.servidor.clave)
+        self.assertEqual(srv.clave_red(self.carpeta), self.servidor.clave)
+        ruta.write_text("corta", encoding="utf-8")       # estropeada: se rehace
+        self.assertNotIn(srv.clave_red(self.carpeta), ("corta", self.servidor.clave))
+        self.assertFalse(ruta.with_name(ruta.name + ".part").exists())
+
+    def test_avisa_de_la_direccion_y_de_como_publicarla(self):
+        from notas import tailscale
+        for publicado, esperado in ((None, f"https://{TS}:8443/?clave="),
+                                    (443, f"https://{TS}/?clave=")):
+            with self.subTest(publicado=publicado), \
+                    unittest.mock.patch.object(tailscale, "puerto_publicado", return_value=publicado), \
+                    unittest.mock.patch("builtins.print") as imprimir:
+                srv.avisar_tailscale(self.servidor)
+            salida = "\n".join(str(c.args[0]) for c in imprimir.call_args_list)
+            self.assertIn(esperado + self.servidor.clave, salida)
+            orden = f"tailscale serve --bg --https=8443 http://127.0.0.1:{self.puerto}"
+            self.assertEqual(orden in salida, publicado is None)
+
+
+class OrdenTailscale(unittest.TestCase):
+    """tailscale.py, sin Tailscale instalado: se sustituye la orden por otra."""
+
+    def setUp(self):
+        from notas import tailscale
+        self.ts = tailscale
+
+    def responde(self, salida):
+        return unittest.mock.patch.object(self.ts, "_ejecutar", return_value=salida)
+
+    def test_nombre_del_equipo(self):
+        estado = {"BackendState": "Running", "Self": {"DNSName": "Equipo.tailnet-1234.ts.net."}}
+        with self.responde(json.dumps(estado)):
+            self.assertEqual(self.ts.nombre_equipo(), TS)
+        for malo in ({"BackendState": "Stopped", "Self": {"DNSName": TS + "."}},
+                     {"BackendState": "Running", "Self": {"DNSName": "sin-punto"}}, "texto"):
+            with self.subTest(malo=malo), self.responde(json.dumps(malo)):
+                self.assertRaises(self.ts.ErrorTailscale, self.ts.nombre_equipo)
+
+    def test_sin_tailscale_o_si_falla(self):
+        import sys
+        with unittest.mock.patch.object(self.ts, "ejecutable", return_value=None):
+            with self.assertRaisesRegex(self.ts.ErrorTailscale, "tailscale.com/download"):
+                self.ts.nombre_equipo()
+            self.assertIsNone(self.ts.puerto_publicado(TS, 8790))
+        with unittest.mock.patch.object(self.ts, "ejecutable", return_value=sys.executable):
+            self.assertEqual(self.ts._ejecutar("-c", "print('hola')").strip(), "hola")
+            with self.assertRaisesRegex(self.ts.ErrorTailscale, "fallado: mal"):
+                self.ts._ejecutar("-c", "import sys; sys.exit('mal')")
+
+    def test_si_ya_esta_publicada(self):
+        config = {"Web": {f"{TS}:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8790/"}}}}}
+        with self.responde(json.dumps(config)):
+            self.assertEqual(self.ts.puerto_publicado(TS, 8790), 8443)
+            self.assertIsNone(self.ts.puerto_publicado(TS, 8791))
+        self.assertEqual(self.ts.orden_publicar(8791),
+                         "tailscale serve --bg --https=8443 http://127.0.0.1:8791")
 
 
 if __name__ == "__main__":

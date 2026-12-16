@@ -45,6 +45,28 @@ class Ejecucion(CasoConCarpeta):
         with self.assertRaises(SystemExit):
             main(["fotos", str(self.dir / "movil"), "--destino", str(self.dir / "movil" / "x")])
 
+    def test_galeria_con_tailscale(self):
+        from exportador.tailscale import ErrorTailscale
+        parches = {"hay_pillow": unittest.mock.patch("exportador.cli.hay_pillow", return_value=True),
+                   "generar": unittest.mock.patch("exportador.galeria.generar_galeria",
+                                                  return_value=True),
+                   "servir": unittest.mock.patch("exportador.servidor.servir"),
+                   "nombre": unittest.mock.patch("exportador.tailscale.nombre_equipo",
+                                                 return_value="equipo.ts.net")}
+        with parches["hay_pillow"], parches["generar"] as generar, parches["servir"] as servir, \
+                parches["nombre"] as nombre, unittest.mock.patch("builtins.print") as imprimir:
+            main(["galeria", str(self.dir), "--servir", "--tailscale", "--sin-navegador"])
+            self.assertEqual(servir.call_args.kwargs["tailscale"], "equipo.ts.net")
+            main(["galeria", str(self.dir), "--tailscale"])          # sin --servir: se ignora
+            self.assertEqual(nombre.call_count, 1)
+            self.assertIn("solo se usa con --servir", imprimir.call_args_list[0].args[0])
+            nombre.side_effect = ErrorTailscale("no está")
+            generar.reset_mock()
+            with self.assertRaises(SystemExit) as cm:
+                main(["galeria", str(self.dir), "--servir", "--tailscale"])
+            self.assertIn("--tailscale: no está", str(cm.exception.code))
+            generar.assert_not_called()                              # antes de generar
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -185,6 +185,7 @@ function preguntar({ titulo, texto = '', aceptar = 'Aceptar', peligro = false })
 
 const app = {
   notas: [], categorias: [], totales: {}, colores: [], maxAdjunto: Infinity,
+  remoto: false,          // abierta desde otro equipo (Tailscale): sin vaciar, eliminar ni copia
   vista: { clave: 'notas' }, buscar: '', elegidas: new Set(),
   orden: memoria.leer('orden', 'modificada'),
   agrupar: memoria.leer('agrupar', '') === '1',
@@ -229,9 +230,10 @@ async function cargar() {
     if (mio !== turno) return;            // ya se ha pedido otra cosa
     token = estado.token;
     Object.assign(app, { notas: lista.notas, categorias: estado.categorias, totales: estado.totales,
-                         colores: estado.colores, maxAdjunto: estado.max_adjunto });
+                         colores: estado.colores, maxAdjunto: estado.max_adjunto, remoto: Boolean(estado.remoto) });
     if (clave === 'categoria' && !app.categorias.some(c => c.id === valor)) { location.hash = ''; return; }
     $('#donde').textContent = `Se guardan en ${estado.cuaderno}`;
+    $('#b-copia').hidden = app.remoto;
     const visibles = new Set(app.notas.map(n => n.id));
     app.elegidas.forEach(id => visibles.has(id) || app.elegidas.delete(id));
     pintarMenu();
@@ -343,7 +345,7 @@ function pintar() {
   $('#cuantas').textContent = plural(app.notas.length, 'nota', 'notas');
   document.title = clave === 'notas' ? 'Notas' : `${nombreVista()} · Notas`;
   $('#componer').hidden = clave === 'papelera' || clave === 'archivo';
-  $('#b-vaciar').hidden = clave !== 'papelera' || !app.notas.length || Boolean(app.buscar);
+  $('#b-vaciar').hidden = app.remoto || clave !== 'papelera' || !app.notas.length || Boolean(app.buscar);
   $('#vacio').hidden = app.notas.length > 0;
   $('#vacio').textContent = app.buscar ? 'Nada coincide con la búsqueda.'
     : clave === 'papelera' ? 'La papelera está vacía.'
@@ -401,7 +403,7 @@ function tarjeta(n) {
                  texto: (n.archivada && app.buscar ? 'Archivada · ' : '') + fechaCorta(enPapelera ? n.papelera : n.modificada) }),
     boton('marcar', 'Elegir', sin(e => alternarEleccion(n.id, e)), 'elegir'),
     enPapelera ? [boton('restaurar', 'Restaurar', sin(() => restaurar([n.id]))),
-                  boton('eliminar', 'Eliminar para siempre', sin(() => eliminar([n.id])))]
+                  app.remoto ? null : boton('eliminar', 'Eliminar para siempre', sin(() => eliminar([n.id])))]
       : [n.archivada ? boton('desarchivar', 'Sacar del archivo', sin(() => desarchivar([n.id])))
                      : boton('archivo', 'Archivar', sin(() => archivar([n.id]))),
          boton('papelera', 'Mandar a la papelera', sin(() => aPapelera([n.id])))]);
@@ -466,7 +468,7 @@ function pintarSeleccion() {
   const todasFijadas = elegidas.every(x => x.fijada);
   $('#s-acciones').replaceChildren(...(clave === 'papelera' ? [
     boton('restaurar', 'Restaurar', () => restaurar(ids())),
-    boton('eliminar', 'Eliminar para siempre', () => eliminar(ids())),
+    app.remoto ? null : boton('eliminar', 'Eliminar para siempre', () => eliminar(ids())),
   ] : [
     boton('chincheta', todasFijadas ? 'Soltar' : 'Fijar arriba', () => lote(ids(), todasFijadas ? 'soltar' : 'fijar')),
     boton('etiqueta', 'Poner categoría', () => ponerCategoria(ids())),
@@ -682,6 +684,7 @@ function pintarEditor() {
   $('#e-fijar').hidden = $('#e-categoria').hidden = enPapelera;
   $('.e-acciones:not(#e-acciones-papelera)', $('#editor')).hidden = enPapelera;
   $('#e-acciones-papelera').hidden = !enPapelera;
+  $('#e-eliminar').hidden = app.remoto;
   $('#e-fijar').setAttribute('aria-pressed', n.fijada);
   $('#e-fijar').title = n.fijada ? 'Soltar' : 'Fijar arriba';
   $('#e-archivar').setAttribute('aria-pressed', n.archivada);

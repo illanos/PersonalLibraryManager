@@ -142,7 +142,8 @@ de la biblioteca, desde la que se pueden restaurar.
 Con **Seleccionar** (o, en el móvil, manteniendo pulsada una foto) se eligen varias: tocando,
 con Mayús+clic para un tramo o con el círculo de cada mes. Abajo sale una barra para
 **descargarlas** (todas en un .zip, o una a una) o **compartirlas** con WhatsApp, Telegram o lo
-que tenga el móvil. Compartir solo funciona en el propio equipo o con candado (`--red --https`),
+que tenga el móvil. Compartir solo funciona en el propio equipo o con candado (`--red --https` o
+`--tailscale`),
 y el navegador deja mandar 10 fotos (y 50 MB) cada vez: si son más, se comparten por tandas,
 tocando *Compartir* otra vez para cada una. Lo de más de 50 MB (vídeos largos) hay que
 descargarlo.
@@ -165,6 +166,19 @@ Así el navegador dice «No seguro» porque va sin cifrar. Para que salga el can
 programa crea un certificado de casa que solo vale para tu red local, y cada móvil u ordenador
 lo instala una vez desde la dirección `…/certificado.html` que te muestra, con los pasos para
 Android, iPhone, Windows y Mac.
+
+Para verla **fuera de casa**, desde el móvil o un portátil, usa [Tailscale](https://tailscale.com)
+(gratis para uso personal): une tus equipos en una red privada cifrada de punta a punta, sin abrir
+nada a internet. Instálalo en el equipo de la biblioteca y en el móvil, con la misma cuenta, y:
+
+```powershell
+python -m exportador galeria "D:\Biblioteca" --servir --tailscale
+```
+
+Muestra una dirección como `https://equipo.tu-tailnet.ts.net/galeria.html?clave=…` (con candado,
+sin instalar ningún certificado) y, la primera vez, la orden que la publica en tu red de Tailscale:
+`tailscale serve --bg --https=443 http://127.0.0.1:8080`. Lánzala una vez en ese equipo; se
+mantiene al reiniciar. Se puede hacer lo mismo que desde otro equipo de casa, con la misma clave.
 
 Los vídeos de menos de 5 segundos (sobre todo, los clips de las fotos con movimiento del móvil)
 tienen su propio botón, **Fotos en movimiento**, y no salen en *Vídeos*. Es solo cosa de la

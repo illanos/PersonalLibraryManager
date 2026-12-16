@@ -54,6 +54,7 @@ utilidades/fotos/
 │       ├── servidor.py         Servidor local de la galería (favoritos, caras, limpieza, modo red)
 │       ├── zip_seleccion.py    ZIP al vuelo con lo elegido en la galería (descargar varias)
 │       ├── certificados.py     CA de casa y certificado para la galería por HTTPS (opcional)
+│       ├── tailscale.py        Nombre del equipo en Tailscale y si tailscale serve ya publica la galería
 │       ├── panel.py            Panel web: opciones, ejecución y progreso
 │       └── plantillas/         Interfaces web (HTML + JS sin dependencias), datos del paquete
 │           ├── galeria.html    La galería (se copia a la biblioteca como galeria.html)
@@ -196,6 +197,7 @@ Opciones principales (`python -m exportador <comando> -h` para verlas todas):
 | `--servir`, `--puerto` | galeria, todo | Abre la galería en el navegador |
 | `--red`, `--nueva-clave` | galeria, todo | Con `--servir`, verla también desde otros equipos de casa, con clave (ver *La galería web*) |
 | `--https` | galeria, todo | Con `--red`, cifrada con el certificado de casa (requiere `cryptography`) |
+| `--tailscale` | galeria, todo | Con `--servir`, verla también fuera de casa desde los equipos de Tailscale, con HTTPS y la misma clave (ver *La galería web*) |
 | `--caras` | galeria, todo | Detecta y agrupa caras para nombrarlas (requiere `opencv-python`) |
 | `--descargar-lugares`, `--descargar-modelos-caras` | galeria, todo | Descargas únicas de datos (ver arriba) |
 | `--regenerar` | galeria | Rehace metadatos y miniaturas aunque no hayan cambiado |
@@ -519,6 +521,42 @@ candado. Requiere `cryptography` (extra `https`); sin él, avisa y sigue por HTT
 - El panel y la consola muestran la dirección `https://…` de la galería, la del certificado
   (`http://…/certificado.html?clave=…`) y la huella, para comprobar que es la misma en el móvil.
 
+### Fuera de casa (`--tailscale`)
+
+`galeria <biblioteca> --servir --tailscale` la deja ver desde los equipos del usuario que tengan
+Tailscale (el móvil, un portátil), estén donde estén. Tailscale une esos equipos en una red privada
+cifrada de punta a punta (su *tailnet*); no abre ningún puerto en el router (sus conexiones son
+salientes) y nadie de fuera de la tailnet llega. Se eligió en vez de un túnel público (Cloudflare
+Tunnel) para que ningún tercero vea las fotos al pasar: Cloudflare descifra el tráfico en su red.
+
+- **`tailscale serve` la publica**: `tailscale serve --bg --https=443 http://127.0.0.1:8080`, una vez
+  (sigue al reiniciar). Da HTTPS con un certificado de Let's Encrypt para el nombre del equipo
+  (`https://equipo.tailnet.ts.net/galeria.html`), así que hay candado y *Compartir* sin instalar nada
+  en el móvil. Reenvía cada petición a `127.0.0.1` conservando ese nombre en el `Host`, y añade
+  `X-Forwarded-For` y la identidad del usuario (`Tailscale-User-Login`, que borra si la manda el
+  cliente). El servidor sigue escuchando **solo en 127.0.0.1** (con `--red` además, también en la red
+  de casa, como siempre).
+- **Por qué no la IP de Tailscale (`100.x.y.z`) con `--red`**: la CA de casa solo admite IP privadas
+  (`100.64/10` no lo es) y, sin HTTPS, ni candado ni *Compartir*; además habría que escuchar en otra
+  interfaz.
+- **Quién es «de fuera»**: una petición desde 127.0.0.1 cuyo `Host` (sin puerto) es el nombre del
+  equipo en la tailnet. `tailscale.nombre_equipo()` lo lee de `tailscale status --json` antes de
+  generar la galería; sin Tailscale conectado o sin MagicDNS, `--tailscale` no arranca y dice por qué.
+  `tailscale.puerto_publicado()` mira en `tailscale serve status --json` si ya está publicada (y en qué
+  puerto): si no, la consola escribe la orden para hacerlo.
+- **Igual que un equipo de la red de casa**: la misma clave de la biblioteca (`?clave=` y cookie, con
+  `Secure`) y los mismos permisos recortados: sin *Limpiar repetidas*, sin listar carpetas ni leer
+  `.exportador` ni bases de datos. Ni la IP de casa ni la redirección a `https://` de `--https` se
+  piden: ya llega cifrada por Tailscale. La consola avisa la primera vez que entra cada equipo, con su
+  IP de Tailscale y su usuario.
+- **Lo que reenvía un proxy no cuenta como este equipo**: si llegan cabeceras de proxy
+  (`X-Forwarded-…`, `Forwarded`, `X-Real-IP`, `Tailscale-User-Login`, `Cf-Connecting-IP`; un navegador
+  no las manda nunca) y el `Host` no es el de Tailscale, 403. Así, un túnel (cloudflared, nginx…) que
+  cambie el `Host` a `127.0.0.1` no deja la galería abierta, sin clave y con *Limpiar repetidas*, a
+  quien llegue por él.
+- **Puertos en la tailnet**: la galería en el 443 y las notas en el 8443, para tener las dos en el
+  mismo equipo. `tailscale.py` está repetido a propósito en `utilidades/notas`.
+
 ## Limpiar repetidas
 
 Herramienta para quitar copias sobrantes (sobre todo de WhatsApp), grupo a grupo. Solo
@@ -709,7 +747,8 @@ navegador.
 - **Preferencias**: las últimas opciones, carpetas recientes e historial de ejecuciones se
   guardan en `panel.json` dentro de la carpeta de datos (`datos/panel.json` desde el proyecto).
 - **Seguridad**: igual que el servidor de la galería (solo `127.0.0.1`, cabeceras `Host` y
-  `Origin` locales) y además exige JSON en los POST, así que ninguna web puede lanzar nada.
+  `Origin` locales, nada reenviado por un proxy; tampoco hay modo Tailscale) y además exige
+  JSON en los POST, así que ninguna web puede lanzar nada.
 
 ## Pruebas
 

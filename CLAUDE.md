@@ -50,10 +50,16 @@ módulo, `find_symbol` con `include_body` para leer solo una función o clase, y
 - **Nada se borra directamente**: hay papelera, y vaciarla es siempre decisión del usuario.
 - **Escritura atómica**: a un `.part` y renombrar al final.
 - **Solo local**: los servidores escuchan en `127.0.0.1`, comprueban `Host` y `Origin` y exigen un
-  token para cambiar algo. Nada sale a internet sin pedirlo expresamente. Única excepción, y solo
-  si se pide: la galería de Fotos con `--red` (o «Ver en otros equipos» en el panel) se abre a la
-  red de casa, con clave y solo para IP privadas (y con `--https`, cifrada con una CA de casa
-  restringida a esas IP); nunca a internet.
+  token para cambiar algo. Nada sale a internet sin pedirlo expresamente. Excepciones, y solo si se
+  piden:
+  - La galería de Fotos con `--red` (o «Ver en otros equipos» en el panel) se abre a la red de casa,
+    con clave y solo para IP privadas (y con `--https`, cifrada con una CA de casa restringida a
+    esas IP).
+  - La galería (`--tailscale`) y las notas (`abrir --tailscale`) se pueden ver fuera de casa desde
+    los equipos de Tailscale del usuario: siguen escuchando solo en `127.0.0.1`, las publica
+    `tailscale serve` en su red privada (HTTPS), con clave y menos permisos que en el propio equipo.
+  - Nunca abiertas a internet ni detrás de un túnel público (Cloudflare Tunnel y similares, que ven
+    el contenido): lo que llega con cabeceras de proxy y no es `tailscale serve` se rechaza.
 - **Biblioteca estándar primero**: las dependencias opcionales se omiten con un aviso si faltan. Las
   páginas web son HTML + CSS + JS sin dependencias.
 - **Todo en español**: código, comentarios, mensajes, documentación y commits.
