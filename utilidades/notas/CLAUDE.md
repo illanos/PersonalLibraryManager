@@ -22,6 +22,7 @@ Notas de texto, imágenes y notas de voz, con categorías y búsqueda. Interface
 | Un color de nota | `COLORES` en `cuaderno.py` y `.color-x` en `notas.css` |
 | Comandos y opciones | `cli.py`, y la skill `.claude/skills/notas/SKILL.md` (una prueba comprueba que coinciden) |
 | La copia de seguridad | `copia.py` |
+| Abrirlas desde fuera (Tailscale): clave, qué no se puede desde fuera | `servidor.py` (`_comprobar`, `SOLO_EN_ESTE_EQUIPO`) y `tailscale.py` (igual que el de `utilidades/fotos`) |
 | Importar de Google Keep | `keep.py` (el Takeout solo se lee) |
 
 ## Reglas de esta utilidad

@@ -2,7 +2,7 @@
 Línea de comandos de Notas: notas de texto, imágenes y notas de voz, con categorías y búsqueda.
 
 Uso (con el paquete instalado, `notas` equivale a `python -m notas`):
-    python -m notas abrir      [--puerto N]                 (la página web)
+    python -m notas abrir      [--puerto N] [--tailscale]   (la página web)
     python -m notas nueva      [texto] [--titulo T] [--categoria C] [--adjunto ARCHIVO]
     python -m notas listar     [--buscar T] [--categoria C] [--tipo texto|imagen|voz]
     python -m notas ver        <id>
@@ -70,6 +70,14 @@ def construir_parser() -> argparse.ArgumentParser:
                    help=f"Puerto (por defecto {PUERTO}; si está ocupado, el siguiente)")
     p.add_argument("--sin-navegador", action="store_true",
                    help="No abrir el navegador automáticamente")
+    p.add_argument("--tailscale", action="store_true",
+                   help="Abrirlas también fuera de casa desde tus equipos con Tailscale (nada "
+                        "se abre a internet): con HTTPS, para poder grabar, y una clave, a "
+                        "través de tailscale serve. Vaciar la papelera, eliminar para siempre "
+                        "y la copia completa siguen solo en este equipo")
+    p.add_argument("--nueva-clave", action="store_true",
+                   help="Con --tailscale, cambiar la clave: los equipos que tenían la "
+                        "dirección anterior dejan de entrar")
 
     p = sub.add_parser("nueva", parents=[comun, en_json], help="Crear una nota")
     p.add_argument("texto", nargs="?", default="",
@@ -355,6 +363,21 @@ def _importar(carpeta: Path, args):
         print(f"  AVISO: {texto}")
 
 
+def _abrir(cuaderno: Cuaderno, args):
+    from .servidor import servir
+    tailscale = None
+    if args.tailscale:
+        from .tailscale import ErrorTailscale, nombre_equipo
+        try:
+            tailscale = nombre_equipo()
+        except ErrorTailscale as exc:
+            sys.exit(f"No se puede usar --tailscale: {exc}")
+    elif args.nueva_clave:
+        print("AVISO: --nueva-clave solo se usa con --tailscale; se ignora.")
+    servir(cuaderno, args.puerto, not args.sin_navegador, tailscale=tailscale,
+           nueva_clave=args.nueva_clave and bool(tailscale))
+
+
 def main(argv=None):
     args = construir_parser().parse_args(argv)
     carpeta = carpeta_cuaderno(args.cuaderno)
@@ -365,8 +388,7 @@ def main(argv=None):
         estrena = args.comando in ("abrir", "nueva") or getattr(args, "crear", None)
         cuaderno = Cuaderno(carpeta, crear=bool(estrena))
         if args.comando == "abrir":
-            from .servidor import servir
-            servir(cuaderno, args.puerto, not args.sin_navegador)
+            _abrir(cuaderno, args)
         elif args.comando == "nueva":
             _nueva(cuaderno, args)
         elif args.comando == "listar":

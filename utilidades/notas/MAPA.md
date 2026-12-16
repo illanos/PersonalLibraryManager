@@ -9,12 +9,13 @@ Paquete `notas` (`src/notas/`). Las rutas son relativas a `utilidades/notas/`. P
 | Módulo | Qué hace | Usa | Lo usan | Pruebas (`tests/`) |
 |---|---|---|---|---|
 | `adjuntos.py` | Imágenes y notas de voz: identificar el archivo, guardarlo y sacar su miniatura | `errores` | `cli`, `copia`, `cuaderno`, `keep`, `servidor` | `test_adjuntos` |
-| `cli.py` | Línea de comandos de Notas: notas de texto, imágenes y notas de voz, con categorías y búsqueda | `adjuntos`, `copia`, `cuaderno`, `errores`, `keep`, `servidor` | `__main__` | `test_cli`, `test_skill` |
+| `cli.py` | Línea de comandos de Notas: notas de texto, imágenes y notas de voz, con categorías y búsqueda | `adjuntos`, `copia`, `cuaderno`, `errores`, `keep`, `servidor`, `tailscale` | `__main__` | `test_cli`, `test_skill` |
 | `copia.py` | Copia de seguridad del cuaderno en un ZIP | `adjuntos`, `cuaderno`, `errores` | `cli`, `servidor` | `test_copia` |
 | `cuaderno.py` | El cuaderno: notas, categorías, búsqueda y papelera, en una carpeta del usuario | `adjuntos`, `errores` | `cli`, `copia`, `keep`, `servidor` | `test_cli`, `test_copia`, `test_cuaderno`, `test_keep`, `test_pagina`, `test_servidor`, `test_skill` |
 | `errores.py` | Errores que se pueden enseñar tal cual al usuario (en la web o en la terminal) | — | `adjuntos`, `cli`, `copia`, `cuaderno`, `keep`, `servidor` | `test_adjuntos`, `test_copia`, `test_cuaderno`, `test_keep` |
 | `keep.py` | Importar las notas de Google Keep desde una exportación de Google Takeout | `adjuntos`, `cuaderno`, `errores` | `cli` | `test_keep` |
-| `servidor.py` | Servidor local de las notas: la página web y su API | `adjuntos`, `copia`, `cuaderno`, `errores` | `cli` | `test_pagina`, `test_servidor` |
+| `servidor.py` | Servidor local de las notas: la página web y su API | `adjuntos`, `copia`, `cuaderno`, `errores`, `tailscale` | `cli` | `test_pagina`, `test_servidor` |
+| `tailscale.py` | Abrir las notas desde fuera de casa con Tailscale (`abrir --tailscale`) | — | `cli`, `servidor` | `test_cli`, `test_servidor` |
 
 Otros archivos del paquete: `plantillas/icono.svg`, `plantillas/notas.css`, `plantillas/notas.html`, `plantillas/notas.js`.
 
@@ -50,7 +51,7 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `normalizar()` — Sin mayúsculas ni acentos, para buscar y comparar: «Reunión» -> «reunion»
 - `terminos()` — [(excluir, término normalizado)] de lo que escribe el usuario en el buscador
 - `class Cuaderno` — Acceso a las notas de una carpeta
-  - `.listar`, `.nota`, `.estado`, `.crear`, `.editar`, `.lote`, `.importadas`, `.importar`, `.eliminar`, `.vaciar_papelera`, `.categorias`, `.buscar_categoria`, `.crear_categoria`, `.renombrar_categoria`, `.borrar_categoria`, `.adjuntar`, `.adjuntar_archivo`, `.adjunto`, `.quitar_adjunto`
+  - `.listar`, `.nota`, `.estado`, `.crear`, `.editar`, `.lote`, `.importadas`, `.importar`, `.eliminar`, `.vacias`, `.vaciar_papelera`, `.categorias`, `.buscar_categoria`, `.crear_categoria`, `.renombrar_categoria`, `.borrar_categoria`, `.adjuntar`, `.adjuntar_archivo`, `.adjunto`, `.quitar_adjunto`
 
 ### `errores.py`
 
@@ -74,9 +75,21 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 ### `servidor.py`
 
 - `es_local()`
+- `clave_red()` — La clave para abrir las notas de `carpeta` desde otros equipos (Tailscale)
 - `class PeticionNoValida`
 - `class ManejadorNotas`
 - `class ServidorLocal`
+  - `.anotar_equipo`
 - `crear_servidor()` — Servidor de `cuaderno` en 127.0.0.1, en el primer puerto libre desde `puerto`
 - `ya_abierto()` — True si en ese puerto ya está este programa con el mismo cuaderno
-- `servir()`
+- `avisar_tailscale()` — Escribe la dirección de las notas en la tailnet y, si tailscale serve aún no las publica, la orden para publicarlas (una vez)
+- `servir()` — Sirve las notas hasta Ctrl+C. `tailscale`: el nombre del equipo en la tailnet (lo averigua la línea de comandos con tailscale.nombre_equipo)
+
+### `tailscale.py`
+
+- `class ErrorTailscale` — Tailscale no está instalado, no responde o no está listo para publicar las notas
+- `ejecutable()` — La ruta de la orden `tailscale` (en Windows no siempre está en el PATH), o None
+- `nombre_equipo()` — El nombre de este equipo en la tailnet (`equipo.tailnet.ts.net`), en minúsculas
+- `puerto_publicado()` — El puerto HTTPS con que `tailscale serve` ya publica 127.0.0.1:`puerto_local` entero (en `/`), o None si no lo publica o no se sabe
+- `orden_publicar()` — La orden que publica las notas en la tailnet (una vez; sigue al reiniciar)
+- `direccion()` — `https://nombre[:puerto]/ruta`, sin el puerto si es el 443

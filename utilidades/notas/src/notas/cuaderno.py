@@ -3,7 +3,8 @@
     <cuaderno>/
     ├── notas.sqlite     notas, categorías y qué adjuntos tiene cada una
     ├── adjuntos/        imágenes y notas de voz, por año y mes
-    └── copias/          copias de seguridad (ver copia.py)
+    ├── copias/          copias de seguridad (ver copia.py)
+    └── clave-red.txt    solo con `abrir --tailscale` (ver servidor.py)
 
 La carpeta está fuera del repositorio a propósito: son datos personales y no deben
 desaparecer al limpiar o borrar una copia del código. Cada operación abre y cierra su
@@ -488,6 +489,18 @@ class Cuaderno:
         ids = _ids(ids)
         marcas = ",".join("?" * len(ids))
         return self._borrar(f"id IN ({marcas}) AND papelera IS NOT NULL", ids)
+
+    def vacias(self, ids) -> bool:
+        """True si ninguna de esas notas tiene título, texto ni adjuntos (tampoco quitados):
+        borrarlas no pierde nada. Las que no existen no cuentan."""
+        ids = _ids(ids)
+        marcas = ",".join("?" * len(ids))
+        with self._leer() as db:
+            filas = db.execute(
+                "SELECT titulo, texto, EXISTS (SELECT 1 FROM adjuntos a WHERE a.nota = n.id) "
+                f"FROM notas n WHERE id IN ({marcas})", ids).fetchall()
+        return not any(titulo.strip() or texto.strip() or adjuntos
+                       for titulo, texto, adjuntos in filas)
 
     def vaciar_papelera(self, confirmar: str) -> int:
         """Borra para siempre lo que hay en la papelera y los adjuntos quitados de las notas."""

@@ -8,7 +8,7 @@ Uso (con el paquete instalado, `exportador` equivale a `python -m exportador`):
     python -m exportador audio   <origen> [--destino DEST] [--simular]
     python -m exportador todo    <origen> [--destino DEST] [--simular] [--servir] [--sin-audio]
     python -m exportador google  <takeout/Google Fotos> [--destino DEST] [--simular] [--servir]
-    python -m exportador galeria <carpeta> [--servir [--red [--https]]] [--puerto N] [--regenerar]
+    python -m exportador galeria <carpeta> [--servir [--red [--https]] [--tailscale]] [--puerto N] [--regenerar]
     python -m exportador reorganizar <biblioteca> [--whatsapp] [--fechas-aproximadas] [--simular]
     python -m exportador fusionar <colección> --destino <biblioteca> [--simular]
     python -m exportador panel   [--puerto N]      (panel web: opciones, ejecución y progreso)
@@ -123,9 +123,14 @@ def construir_parser() -> argparse.ArgumentParser:
                    help="Con --servir, verla también desde otros equipos de casa (solo la red "
                         "local, nunca internet): muestra una dirección con una clave de la "
                         "biblioteca. Limpiar repetidas sigue solo en este equipo")
+    g.add_argument("--tailscale", action="store_true",
+                   help="Con --servir, verla también fuera de casa desde tus equipos con "
+                        "Tailscale (nada se abre a internet): con HTTPS y la misma clave que "
+                        "--red, a través de tailscale serve. Limpiar repetidas sigue solo en "
+                        "este equipo")
     g.add_argument("--nueva-clave", action="store_true",
-                   help="Con --red, cambiar la clave: los equipos que tenían la dirección "
-                        "anterior dejan de entrar")
+                   help="Con --red o --tailscale, cambiar la clave: los equipos que tenían la "
+                        "dirección anterior dejan de entrar")
     g.add_argument("--https", action="store_true",
                    help="Con --red, cifrada (candado) con un certificado de casa que cada "
                         "equipo instala una vez; la dirección /certificado.html explica cómo "
@@ -353,13 +358,23 @@ def galeria(carpeta: Path, args, regenerar: bool = False):
     if args.descargar_modelos_caras:
         from .caras import descargar_modelos
         _descarga_opcional(descargar_modelos, "los modelos de caras")
+    tailscale = None
+    if args.tailscale and not args.servir:
+        print("AVISO: --tailscale solo se usa con --servir; se ignora.")
+    elif args.tailscale:                    # antes de generar, que puede tardar
+        from .tailscale import ErrorTailscale, nombre_equipo
+        try:
+            tailscale = nombre_equipo()
+        except ErrorTailscale as exc:
+            sys.exit(f"No se puede usar --tailscale: {exc}")
     from .galeria import generar_galeria
     generada = generar_galeria(carpeta, regenerar, caras=args.caras)
     progreso("fin", "galeria")
     if generada and args.servir:
         from .servidor import servir
         servir(carpeta, args.puerto, abrir_navegador=not args.sin_navegador,
-               red=args.red, nueva_clave=args.nueva_clave, https=args.https)
+               red=args.red, nueva_clave=args.nueva_clave, https=args.https,
+               tailscale=tailscale)
 
 
 def reorganizar_biblioteca(biblioteca: Path, simular: bool, **kwargs):

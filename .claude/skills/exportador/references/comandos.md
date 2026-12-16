@@ -87,7 +87,8 @@ Fotos + vídeos + audio + galería en un solo paso
 | `--puerto` N | `8080` | Puerto del servidor local (por defecto 8080; si está ocupado, el siguiente) |
 | `--sin-navegador` | no | Con --servir, no abrir el navegador automáticamente |
 | `--red` | no | Con --servir, verla también desde otros equipos de casa (solo la red local, nunca internet): muestra una dirección con una clave de la biblioteca. Limpiar repetidas sigue solo en este equipo |
-| `--nueva-clave` | no | Con --red, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
+| `--tailscale` | no | Con --servir, verla también fuera de casa desde tus equipos con Tailscale (nada se abre a internet): con HTTPS y la misma clave que --red, a través de tailscale serve. Limpiar repetidas sigue solo en este equipo |
+| `--nueva-clave` | no | Con --red o --tailscale, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
 | `--https` | no | Con --red, cifrada (candado) con un certificado de casa que cada equipo instala una vez; la dirección /certificado.html explica cómo (requiere pip install cryptography; sin él, sigue por HTTP) |
 | `--caras` | no | Detectar y agrupar caras para nombrarlas en la galería (local; requiere pip install opencv-python). Solo analiza lo nuevo |
 | `--descargar-lugares` | no | Descargar una vez las ciudades de GeoNames (~3 MB) para mostrar el lugar de las fotos con GPS sin conexión |
@@ -126,7 +127,8 @@ Como 'todo', para la carpeta 'Google Fotos' de un Takeout. Cada foto y vídeo re
 | `--puerto` N | `8080` | Puerto del servidor local (por defecto 8080; si está ocupado, el siguiente) |
 | `--sin-navegador` | no | Con --servir, no abrir el navegador automáticamente |
 | `--red` | no | Con --servir, verla también desde otros equipos de casa (solo la red local, nunca internet): muestra una dirección con una clave de la biblioteca. Limpiar repetidas sigue solo en este equipo |
-| `--nueva-clave` | no | Con --red, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
+| `--tailscale` | no | Con --servir, verla también fuera de casa desde tus equipos con Tailscale (nada se abre a internet): con HTTPS y la misma clave que --red, a través de tailscale serve. Limpiar repetidas sigue solo en este equipo |
+| `--nueva-clave` | no | Con --red o --tailscale, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
 | `--https` | no | Con --red, cifrada (candado) con un certificado de casa que cada equipo instala una vez; la dirección /certificado.html explica cómo (requiere pip install cryptography; sin él, sigue por HTTP) |
 | `--caras` | no | Detectar y agrupar caras para nombrarlas en la galería (local; requiere pip install opencv-python). Solo analiza lo nuevo |
 | `--descargar-lugares` | no | Descargar una vez las ciudades de GeoNames (~3 MB) para mostrar el lugar de las fotos con GPS sin conexión |
@@ -185,7 +187,8 @@ Generar (y servir) la galería web local
 | `--puerto` N | `8080` | Puerto del servidor local (por defecto 8080; si está ocupado, el siguiente) |
 | `--sin-navegador` | no | Con --servir, no abrir el navegador automáticamente |
 | `--red` | no | Con --servir, verla también desde otros equipos de casa (solo la red local, nunca internet): muestra una dirección con una clave de la biblioteca. Limpiar repetidas sigue solo en este equipo |
-| `--nueva-clave` | no | Con --red, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
+| `--tailscale` | no | Con --servir, verla también fuera de casa desde tus equipos con Tailscale (nada se abre a internet): con HTTPS y la misma clave que --red, a través de tailscale serve. Limpiar repetidas sigue solo en este equipo |
+| `--nueva-clave` | no | Con --red o --tailscale, cambiar la clave: los equipos que tenían la dirección anterior dejan de entrar |
 | `--https` | no | Con --red, cifrada (candado) con un certificado de casa que cada equipo instala una vez; la dirección /certificado.html explica cómo (requiere pip install cryptography; sin él, sigue por HTTP) |
 | `--caras` | no | Detectar y agrupar caras para nombrarlas en la galería (local; requiere pip install opencv-python). Solo analiza lo nuevo |
 | `--descargar-lugares` | no | Descargar una vez las ciudades de GeoNames (~3 MB) para mostrar el lugar de las fotos con GPS sin conexión |

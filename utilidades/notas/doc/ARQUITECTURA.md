@@ -13,7 +13,7 @@ en `MAPA.md` (generado); aquí va lo que no se ve en el código.
 
 ```
 Interfaces       cli ───────────── servidor ── plantillas/ (notas.html · notas.css · notas.js)
-                  │                   │
+                  │                   │   └─── tailscale (solo pregunta a la orden `tailscale`)
 Operaciones      copia · keep        │
                   │                   │
 Base             cuaderno ────── adjuntos ────── errores
@@ -30,7 +30,8 @@ opcional y solo lo importan `medidas` y `miniatura`, en `adjuntos.py`, y `reduci
 ├── notas.sqlite                 notas, categorías y qué adjuntos tiene cada una
 ├── adjuntos/AAAA/MM/…           20261125_074820_8b48dde3.webm
 │   └── ../.miniaturas/          se pueden borrar: se vuelven a hacer
-└── copias/                      notas_AAAAMMDD_HHMMSS.zip
+├── copias/                      notas_AAAAMMDD_HHMMSS.zip
+└── clave-red.txt                solo con `abrir --tailscale`: la clave para entrar desde fuera
 ```
 
 - **Fuera del repositorio, y por defecto en la carpeta del usuario.** Son datos que no se pueden volver
@@ -135,7 +136,7 @@ mismo cuaderno, solo abre el navegador: dos dobles clics no arrancan dos servido
 | Ruta | Qué hace |
 |---|---|
 | `GET /` · `GET /estaticos/…` | La página |
-| `GET /api/estado` | Token, totales, categorías, colores |
+| `GET /api/estado` | Token, totales, categorías, colores, si llega de fuera (`remoto`) |
 | `GET /api/notas` | Lista: `vista`, `buscar`, `categoria`, `tipo`, `orden` |
 | `POST /api/notas` · `GET`/`PATCH /api/notas/ID` | Crear, leer, cambiar (con `version`, 409 si hay conflicto) |
 | `POST /api/notas/ID/adjuntos` | El cuerpo es el archivo; `X-Nombre` y `X-Duracion` en cabeceras |
@@ -162,6 +163,42 @@ Cualquier web abierta en el navegador puede mandar peticiones a `127.0.0.1`. Por
   a nodo con `el()`. Los enlaces del texto solo son `http(s)` y se abren sin `opener`.
 - Los mensajes de error se dan después de leer lo que quede de la petición: si no, el navegador ve una
   conexión cortada en vez del mensaje.
+- **Lo que reenvía un proxy no cuenta como este equipo**: si llegan cabeceras `X-Forwarded-…`,
+  `Forwarded`, `Tailscale-User-Login` o `Cf-Connecting-IP` (las pone un proxy, nunca un navegador) y el
+  `Host` no es el de Tailscale, se rechaza. Así, poner delante un túnel (cloudflared, nginx…) que
+  cambie el `Host` a `127.0.0.1` no deja las notas abiertas a quien llegue por él.
+
+### Desde fuera de casa (`abrir --tailscale`)
+
+Tailscale une los equipos del usuario en una red privada cifrada de punta a punta (su *tailnet*).
+`tailscale serve --bg --https=8443 http://127.0.0.1:8790` publica las notas solo dentro de esa red, con
+HTTPS y un certificado de Let's Encrypt para el nombre del equipo (`equipo.tailnet.ts.net`), y reenvía
+cada petición a `127.0.0.1` conservando ese nombre en el `Host` (además de `X-Forwarded-For` y la
+identidad del usuario, `Tailscale-User-Login`, que borra si las manda el cliente). Por eso:
+
+- **El servidor sigue escuchando solo en 127.0.0.1.** No hay puerto abierto a la red de casa ni a
+  internet; Tailscale tampoco abre ninguno (sus conexiones son salientes).
+- **Por qué `tailscale serve` y no la IP de Tailscale (`100.x.y.z`)**: con HTTPS se puede grabar
+  (`getUserMedia` solo funciona en un contexto seguro), el certificado es de verdad (nada que instalar
+  en el móvil) y no hace falta escuchar en otra interfaz.
+- **Quién es «de fuera»**: una petición desde 127.0.0.1 cuyo `Host` (sin puerto) es el nombre del
+  equipo en la tailnet. `tailscale.nombre_equipo()` lo lee de `tailscale status --json` al arrancar;
+  sin Tailscale conectado o sin MagicDNS, `--tailscale` no arranca y dice por qué.
+- **Clave**: aleatoria (96 bits), en `<cuaderno>/clave-red.txt` para que el enlace guardado en el móvil
+  siga valiendo (`--nueva-clave` la cambia). La primera petición la trae en `?clave=` (solo un `GET`); el
+  servidor la deja en una cookie `notas_clave` (`HttpOnly`, `Secure`, `SameSite=Strict`). Sin ella,
+  403 con `codigo: "clave"` y sin el token. No va en la copia de seguridad.
+- **Lo demás, igual que en este equipo**: mismo origen (`Origin` = `https://equipo…:8443`),
+  `Sec-Fetch-Site` y token para cambiar algo.
+- **Menos permisos**: desde fuera no se puede vaciar la papelera, descargar la copia completa ni
+  eliminar para siempre (403 con `codigo: "remoto"`; la página oculta esos botones porque
+  `/api/estado` dice `remoto: true`). Excepción: eliminar notas sin título, texto ni adjuntos (tampoco
+  quitados), que es lo que hace la página con una nota nueva que se queda vacía (`Cuaderno.vacias`).
+  Quien tuviera el móvil y la clave podría mandar notas a la papelera, pero no borrar nada.
+- La consola avisa la primera vez que entra cada equipo, con su IP de Tailscale y su usuario.
+- Si se abren con `--tailscale` y ya estaban abiertas sin él, se avisa de que hay que cerrarlas: el
+  servidor que ya está no cambia.
+- `tailscale.py` es el mismo que el de la galería de fotos (que usa el 443), repetido a propósito.
 
 ## La página
 
@@ -200,4 +237,4 @@ explica todos los comandos y opciones y no cita ninguno que no exista. Lo que ne
 
 - Transcribir las notas de voz en local (p. ej. con `faster-whisper`, opcional) para poder buscar en ellas.
 - Un botón para empezar una lista (ahora hay que escribir `☐` la primera vez).
-- Abrirlas desde el móvil en la red local (con contraseña y HTTPS: sin él no se puede grabar).
+- Abrir `--tailscale` desde `notas.bat`, o dejarlas abiertas como un servicio que arranque con el equipo.

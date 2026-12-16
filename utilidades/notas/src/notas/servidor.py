@@ -8,6 +8,14 @@ Solo para este equipo y solo para su propia página:
     solo puede leer la propia página: otra web no puede provocarlo (CSRF).
   - Los adjuntos se sirven con el tipo comprobado al guardarlos, y la página con una CSP
     que solo admite su propio código.
+  - Tailscale (`tailscale="equipo.tailnet.ts.net"`, `abrir --tailscale`): para abrirlas
+    desde fuera de casa. Sigue escuchando solo en 127.0.0.1; `tailscale serve` las publica
+    en la tailnet del usuario con HTTPS y reenvía aquí cada petición con ese nombre en el
+    Host. A esas peticiones se les pide además la clave del cuaderno (`?clave=` en la
+    dirección, que se guarda en una cookie) y no pueden vaciar la papelera, descargar la
+    copia completa ni eliminar para siempre (salvo una nota vacía, que la página descarta
+    al cerrarla). Una petición reenviada por un proxy (cabeceras X-Forwarded-…) que no
+    llegue con ese nombre no se atiende.
 
 API (JSON): GET /api/estado, /api/notas, /api/notas/ID, /api/copia · POST /api/notas,
 /api/notas/ID/adjuntos (el archivo tal cual), /api/lote, /api/categorias,
@@ -25,8 +33,10 @@ import sqlite3
 import sys
 import tempfile
 import urllib.request
+import threading
 import webbrowser
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -53,6 +63,18 @@ MAX_DESCARTAR = 64 * 1024 * 1024
 TAM_BLOQUE = 256 * 1024
 _RE_RANGO = re.compile(r"bytes=(\d*)-(\d*)")
 
+# Desde otros equipos (Tailscale)
+ARCHIVO_CLAVE = "clave-red.txt"          # en la carpeta del cuaderno
+_RE_CLAVE = re.compile(r"[A-Za-z0-9_-]{16,64}")
+COOKIE_CLAVE = "notas_clave"
+DURACION_COOKIE = 365 * 24 * 3600
+# Las pone un proxy (tailscale serve, cloudflared, nginx…): la petición viene de otro equipo
+# aunque llegue desde 127.0.0.1. Un navegador no las manda nunca por su cuenta.
+CABECERAS_PROXY = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded",
+                   "X-Real-IP", "Tailscale-User-Login", "Cf-Connecting-IP")
+# Lo que solo se puede hacer en el equipo de las notas (borrar mucho de una vez, llevárselo todo)
+SOLO_EN_ESTE_EQUIPO = {"_vaciar", "_copia"}
+
 
 def es_local(nombre_host: str) -> bool:
     nombre = (nombre_host or "").strip("[]").lower()
@@ -62,6 +84,36 @@ def es_local(nombre_host: str) -> bool:
         return ipaddress.ip_address(nombre).is_loopback
     except ValueError:
         return False
+
+
+def _iguales(a: str, b: str) -> bool:
+    """Compara secretos en tiempo constante (admite texto no ASCII sin fallar)."""
+    return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
+
+
+def clave_red(carpeta: Path, nueva: bool = False) -> str:
+    """La clave para abrir las notas de `carpeta` desde otros equipos (Tailscale).
+
+    Se guarda en `<cuaderno>/clave-red.txt` para que el enlace guardado en el móvil siga
+    valiendo; `nueva=True` la cambia y los equipos que tenían la anterior dejan de entrar.
+    Si no se puede guardar, vale solo hasta cerrar las notas.
+    """
+    ruta = Path(carpeta) / ARCHIVO_CLAVE
+    if not nueva:
+        try:
+            clave = ruta.read_text(encoding="utf-8").strip()
+            if _RE_CLAVE.fullmatch(clave):
+                return clave
+        except OSError:
+            pass
+    clave = secrets.token_urlsafe(12)
+    try:
+        tmp = ruta.with_name(ruta.name + ".part")
+        tmp.write_text(clave + "\n", encoding="utf-8")
+        os.replace(tmp, ruta)
+    except OSError as exc:
+        print(f"Aviso: no se pudo guardar la clave ({exc}); vale solo hasta cerrar las notas.")
+    return clave
 
 
 class PeticionNoValida(Exception):
@@ -87,6 +139,8 @@ class ManejadorNotas(BaseHTTPRequestHandler):
     cuaderno: Cuaderno = None          # lo pone crear_servidor en una subclase
     server_version = "Notas"
     timeout = 120
+    remoto = False                     # la petición llega de otro equipo (por Tailscale)
+    _poner_cookie = False
 
     RUTAS = [
         ("GET", r"/", "_pagina"),
@@ -131,12 +185,16 @@ class ManejadorNotas(BaseHTTPRequestHandler):
         except ValueError:
             longitud = 0
         self.cuerpo = _Cuerpo(self.rfile, max(0, longitud))
+        self.remoto = self._poner_cookie = False     # la conexión puede traer varias peticiones
         try:
             url = urlsplit(self.path)
             self.consulta = parse_qs(url.query)
             self._comprobar(metodo, url.path)
             for metodo_ruta, patron, nombre in self.RUTAS:
                 m = re.fullmatch(patron, url.path) if metodo_ruta == metodo else None
+                if m and self.remoto and nombre in SOLO_EN_ESTE_EQUIPO:
+                    raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Esto solo se puede hacer en "
+                                           "el equipo de las notas", "remoto")
                 if m:
                     return getattr(self, nombre)(*m.groups())
             raise PeticionNoValida(HTTPStatus.NOT_FOUND, "No existe")
@@ -157,8 +215,18 @@ class ManejadorNotas(BaseHTTPRequestHandler):
 
     def _comprobar(self, metodo: str, ruta: str):
         host = self.headers.get("Host", "")
-        if not es_local(re.sub(r":\d+$", "", host)):
+        nombre = re.sub(r":\d+$", "", host).strip("[]").lower()
+        tailscale = getattr(self.server, "tailscale", None)
+        if tailscale and nombre == tailscale and es_local(self.client_address[0]):
+            self.remoto = True                 # por tailscale serve, desde otro equipo
+            if not self._clave_valida(metodo):
+                raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Falta la clave: abre la "
+                                       "dirección completa que muestra Notas", "clave")
+        elif not es_local(nombre):
             raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Host no permitido")
+        elif any(self.headers.get(cabecera) is not None for cabecera in CABECERAS_PROXY):
+            raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Petición reenviada desde otro "
+                                   "equipo: abre la dirección que muestra Notas")
         sitio = self.headers.get("Sec-Fetch-Site", "same-origin")
         if ruta.startswith(("/api/", "/adjuntos/")) and sitio not in ("same-origin", "none"):
             raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Petición de otra web")
@@ -171,6 +239,33 @@ class ManejadorNotas(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get(CABECERA_TOKEN, "").encode(), TOKEN.encode()):
             # La página se abrió con una ejecución anterior: pide el token y reintenta
             raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Token caducado", "token")
+
+    def _clave_valida(self, metodo: str) -> bool:
+        """La clave en la cookie o en `?clave=` al abrir la página (y entonces se guarda en
+        la cookie, para lo demás)."""
+        clave = getattr(self.server, "clave", None)
+        if not clave:
+            return False
+        try:
+            galletas = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            galletas = SimpleCookie()
+        galleta = galletas.get(COOKIE_CLAVE)
+        if galleta is not None and _iguales(galleta.value, clave):
+            return True
+        en_url = self.consulta.get("clave", [""])[0]
+        if metodo == "GET" and en_url and _iguales(en_url, clave):
+            self._poner_cookie = True
+            self.server.anotar_equipo(self._quien())
+            return True
+        return False
+
+    def _quien(self) -> str:
+        """Desde dónde llega por Tailscale, para el aviso de la consola: la IP y el usuario
+        que pone tailscale serve (que quita los que mande el cliente)."""
+        ip = re.sub(r"[^\w.:]", "", (self.headers.get("X-Forwarded-For") or "").split(",")[-1])
+        usuario = re.sub(r"[^\w.@+-]", "", self.headers.get("Tailscale-User-Login") or "")
+        return f"{ip[:64] or '?'} ({usuario[:120]})" if usuario else (ip[:64] or "?")
 
     # --- entrada y salida ---
 
@@ -204,6 +299,11 @@ class ManejadorNotas(BaseHTTPRequestHandler):
         otras.setdefault("Cache_Control", "no-cache")
         for nombre, valor in otras.items():
             self.send_header(nombre.replace("_", "-"), valor)
+        if self._poner_cookie:             # por Tailscale siempre va cifrada: Secure
+            self._poner_cookie = False
+            self.send_header("Set-Cookie", f"{COOKIE_CLAVE}={self.server.clave}; "
+                             f"Max-Age={DURACION_COOKIE}; Path=/; HttpOnly; Secure; "
+                             "SameSite=Strict")
         self.end_headers()
 
     def _json(self, datos, estado=HTTPStatus.OK):
@@ -241,7 +341,9 @@ class ManejadorNotas(BaseHTTPRequestHandler):
     def _estado(self):
         self._json({"app": "notas", "version": __version__, "token": TOKEN,
                     "cuaderno": str(self.cuaderno.carpeta), "colores": COLORES,
-                    "max_adjunto": adj.MAX_BYTES, **self.cuaderno.estado()})
+                    "max_adjunto": adj.MAX_BYTES, "remoto": self.remoto,
+                    "tailscale": getattr(self.server, "tailscale", None) is not None,
+                    **self.cuaderno.estado()})
 
     def _listar(self):
         def uno(nombre, defecto=None):
@@ -274,6 +376,9 @@ class ManejadorNotas(BaseHTTPRequestHandler):
     def _lote(self):
         datos = self._cuerpo()
         accion, ids = datos.get("accion"), datos.get("ids")
+        if accion == "eliminar" and self.remoto and not self.cuaderno.vacias(ids):
+            raise PeticionNoValida(HTTPStatus.FORBIDDEN, "Eliminar para siempre solo se puede "
+                                   "en el equipo de las notas", "remoto")
         if accion == "eliminar":
             cambiadas = self.cuaderno.eliminar(ids)
         else:
@@ -370,6 +475,21 @@ class ServidorLocal(ThreadingHTTPServer):
     # En Windows SO_REUSEADDR permite "robar" un puerto ocupado: mejor desactivarlo
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
+    tailscale = None    # nombre del equipo en la tailnet: también por tailscale serve, con `clave`
+    clave = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.equipos = set()
+        self._lock_equipos = threading.Lock()
+
+    def anotar_equipo(self, quien: str):
+        """Avisa en la consola la primera vez que entra cada equipo."""
+        with self._lock_equipos:
+            nuevo = quien not in self.equipos
+            self.equipos.add(quien)
+        if nuevo:
+            print(f"Notas abiertas desde otro equipo por Tailscale: {quien}")
 
     def handle_error(self, request, client_address):
         # El navegador corta conexiones a menudo (al saltar en un audio): no es un error
@@ -378,40 +498,85 @@ class ServidorLocal(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def crear_servidor(cuaderno: Cuaderno, puerto: int = PUERTO, intentos: int = 10) -> ServidorLocal:
-    """Servidor de `cuaderno` en 127.0.0.1, en el primer puerto libre desde `puerto`."""
+def crear_servidor(cuaderno: Cuaderno, puerto: int = PUERTO, intentos: int = 10,
+                   tailscale: str = None, nueva_clave: bool = False) -> ServidorLocal:
+    """Servidor de `cuaderno` en 127.0.0.1, en el primer puerto libre desde `puerto`.
+
+    Con `tailscale` (el nombre del equipo en la tailnet, ver tailscale.py) también lo
+    pueden abrir los equipos de Tailscale a través de `tailscale serve`, con la clave del
+    cuaderno (`nueva_clave=True` la cambia). Ver el docstring del módulo.
+    """
     manejador = type("Manejador", (ManejadorNotas,), {"cuaderno": cuaderno})
     ultimo_error = None
     for candidato in range(puerto, puerto + max(1, intentos)):
         try:
-            return ServidorLocal(("127.0.0.1", candidato), manejador)
+            servidor = ServidorLocal(("127.0.0.1", candidato), manejador)
+            break
         except OSError as exc:
             ultimo_error = exc
-    raise ErrorNotas(f"No hay puertos libres entre {puerto} y {puerto + intentos - 1}: "
-                     f"{ultimo_error}")
+    else:
+        raise ErrorNotas(f"No hay puertos libres entre {puerto} y {puerto + intentos - 1}: "
+                         f"{ultimo_error}")
+    if tailscale:
+        servidor.tailscale = tailscale.lower()
+        servidor.clave = clave_red(cuaderno.carpeta, nueva=nueva_clave)
+    return servidor
 
 
-def ya_abierto(cuaderno: Cuaderno, puerto: int) -> bool:
-    """True si en ese puerto ya está este programa con el mismo cuaderno."""
+def _abierto(cuaderno: Cuaderno, puerto: int):
+    """El estado del programa que ya tiene abierto este cuaderno en ese puerto, o None."""
     try:
         sin_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with sin_proxy.open(f"http://127.0.0.1:{puerto}/api/estado", timeout=1) as respuesta:
             datos = json.loads(respuesta.read(MAX_JSON))
-        return datos.get("app") == "notas" and datos.get("cuaderno") == str(cuaderno.carpeta)
+        if datos.get("app") == "notas" and datos.get("cuaderno") == str(cuaderno.carpeta):
+            return datos
     except (OSError, ValueError, AttributeError):
-        return False
+        pass
+    return None
 
 
-def servir(cuaderno: Cuaderno, puerto: int = PUERTO, abrir_navegador: bool = True):
-    if puerto and ya_abierto(cuaderno, puerto):
+def ya_abierto(cuaderno: Cuaderno, puerto: int) -> bool:
+    """True si en ese puerto ya está este programa con el mismo cuaderno."""
+    return _abierto(cuaderno, puerto) is not None
+
+
+def avisar_tailscale(servidor):
+    """Escribe la dirección de las notas en la tailnet y, si tailscale serve aún no las
+    publica, la orden para publicarlas (una vez)."""
+    from . import tailscale as ts
+    local = servidor.server_address[1]
+    publicado = ts.puerto_publicado(servidor.tailscale, local)
+    enlace = ts.direccion(servidor.tailscale, publicado or ts.PUERTO_HTTPS)
+    print("Desde tus equipos con Tailscale, estés donde estés (la dirección lleva la clave):")
+    print(f"  {enlace}?clave={servidor.clave}")
+    if publicado is None:
+        print("Falta publicarlas en tu tailnet. Hazlo una vez en este equipo (sigue al reiniciar):")
+        print(f"  {ts.orden_publicar(local)}")
+        print("  La primera vez Tailscale puede pedirte que actives los certificados HTTPS.")
+
+
+def servir(cuaderno: Cuaderno, puerto: int = PUERTO, abrir_navegador: bool = True,
+           tailscale: str = None, nueva_clave: bool = False):
+    """Sirve las notas hasta Ctrl+C. `tailscale`: el nombre del equipo en la tailnet (lo
+    averigua la línea de comandos con tailscale.nombre_equipo)."""
+    abierto = _abierto(cuaderno, puerto) if puerto else None
+    if abierto is not None:
         url = f"http://127.0.0.1:{puerto}/"
         print(f"Las notas ya están abiertas en {url}")
+        if (tailscale and not abierto.get("tailscale")) or nueva_clave:
+            print("AVISO: para usar --tailscale o --nueva-clave, cierra las que están abiertas "
+                  "(Ctrl+C en su ventana) y vuelve a abrirlas.")
         if abrir_navegador:
             webbrowser.open(url)
         return
-    servidor = crear_servidor(cuaderno, puerto)
+    servidor = crear_servidor(cuaderno, puerto, tailscale=tailscale, nueva_clave=nueva_clave)
     url = f"http://127.0.0.1:{servidor.server_address[1]}/"
-    print(f"Notas disponibles en {url}  (solo desde este equipo; Ctrl+C para detener)")
+    if tailscale:
+        print(f"Notas disponibles en {url}  (Ctrl+C para detener)")
+        avisar_tailscale(servidor)
+    else:
+        print(f"Notas disponibles en {url}  (solo desde este equipo; Ctrl+C para detener)")
     print(f"Se guardan en {cuaderno.carpeta}")
     if abrir_navegador:
         webbrowser.open(url)

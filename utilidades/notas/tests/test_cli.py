@@ -149,8 +149,23 @@ class Abrir(CasoCli):
     def test_abrir(self):
         with unittest.mock.patch("notas.servidor.servir") as servir:
             self.notas("abrir", "--puerto", "9000", "--sin-navegador")
-        (cuaderno, puerto, navegador), _ = servir.call_args
+        (cuaderno, puerto, navegador), opciones = servir.call_args
         self.assertEqual((cuaderno.carpeta, puerto, navegador), (self.carpeta.resolve(), 9000, False))
+        self.assertEqual(opciones, {"tailscale": None, "nueva_clave": False})
+        with unittest.mock.patch("notas.servidor.servir") as servir:
+            self.assertIn("solo se usa con --tailscale", self.notas("abrir", "--nueva-clave"))
+        self.assertEqual(servir.call_args.kwargs["nueva_clave"], False)
+
+    def test_abrir_con_tailscale(self):
+        from notas.tailscale import ErrorTailscale
+        with unittest.mock.patch("notas.tailscale.nombre_equipo", return_value="equipo.ts.net"), \
+                unittest.mock.patch("notas.servidor.servir") as servir:
+            self.notas("abrir", "--tailscale", "--nueva-clave", "--sin-navegador")
+        self.assertEqual(servir.call_args.kwargs, {"tailscale": "equipo.ts.net", "nueva_clave": True})
+        with unittest.mock.patch("notas.tailscale.nombre_equipo", side_effect=ErrorTailscale("no está")), \
+                unittest.mock.patch("notas.servidor.servir") as servir:
+            self.assertIn("--tailscale: no está", self.error("abrir", "--tailscale"))
+        servir.assert_not_called()
 
     def test_cuaderno_ilegible(self):
         (self.dir / "malo").mkdir()

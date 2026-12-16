@@ -59,7 +59,8 @@ En la carpeta `Notas` de tu usuario (`C:\Users\Tú\Notas`), **fuera del reposito
 Notas/
 ├── notas.sqlite     los textos, categorías, colores…
 ├── adjuntos/        imágenes y notas de voz, por año y mes, tal cual las añadiste (al importar, reducidas)
-└── copias/          copias de seguridad
+├── copias/          copias de seguridad
+└── clave-red.txt    solo si las abres con --tailscale: la clave para el móvil
 ```
 
 Para usar otra carpeta (por ejemplo, una que se sincronice o en otro disco): `--cuaderno CARPETA` o la
@@ -108,6 +109,26 @@ Las imágenes se guardan a 1920 píxeles y calidad 80, de sobra para verlas en p
 `--calidad` lo cambian, y `--lado 0` las deja como están. Puedes repetir la importación con un Takeout más
 nuevo: solo añade las notas que falten. El Takeout no se toca.
 
+## Desde el móvil, fuera de casa (Tailscale)
+
+Con [Tailscale](https://tailscale.com) (gratis para uso personal) puedes abrir las notas desde el móvil
+estés donde estés, sin abrir nada a internet: Tailscale une tus equipos en una red privada cifrada de
+punta a punta, y nadie más llega a ella.
+
+1. Instala Tailscale en el equipo de las notas y en el móvil, y entra en los dos con la misma cuenta.
+2. Abre las notas con `notas abrir --tailscale`. Escribe dos cosas:
+   - La dirección para el móvil, `https://<equipo>.<tu-tailnet>.ts.net:8443/?clave=…`. Ábrela tal
+     cual una vez (lleva una clave, que el móvil recuerda) y guárdala en favoritos o en la pantalla
+     de inicio.
+   - La primera vez, la orden que las publica en tu red de Tailscale. Lánzala una vez en ese equipo
+     (se mantiene al reiniciar): `tailscale serve --bg --https=8443 http://127.0.0.1:8790`. Si
+     Tailscale pide activar los certificados HTTPS, acéptalo.
+
+Va con HTTPS (con candado y sin instalar nada), así que también puedes grabar notas de voz desde el móvil.
+Desde fuera no se puede vaciar la papelera, eliminar notas para siempre ni descargar la copia completa:
+eso sigue solo en el equipo de las notas. `--nueva-clave` cambia la clave si la dirección acaba donde
+no debe. El servidor sigue escuchando solo en `127.0.0.1`: llega `tailscale serve`, no internet.
+
 ## Copia de seguridad
 
 **Descargar copia** (abajo a la izquierda en la página) o `notas copia`. El ZIP lleva todo, incluido
@@ -116,7 +137,8 @@ con `notas abrir --cuaderno "<esa carpeta>"`.
 
 ## Límites
 
-- Es para **este equipo**: no se puede abrir desde el móvil ni se sincroniza entre ordenadores.
+- Es para **este equipo**: no se sincroniza entre ordenadores. Desde el móvil u otro equipo, solo con
+  Tailscale (ver arriba).
 - La búsqueda **no entra en lo que se dice** en las notas de voz (no las transcribe): ponles un título.
 - Las imágenes **HEIC** del iPhone no se ven en los navegadores: guárdalas antes como JPEG.
 

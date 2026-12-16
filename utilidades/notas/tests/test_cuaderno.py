@@ -179,6 +179,16 @@ class Vistas(CasoConCuaderno):
         self.assertEqual(self.c.eliminar([a["id"], b["id"]]), 1)
         self.assertEqual((self.titulos(vista="todas"), self.en_disco()), (["B"], []))
 
+    def test_vacias(self):
+        vacia, espacios = self.c.crear(""), self.c.crear("", " \n\t")
+        con_titulo, con_texto, con_adjunto = self.c.crear("T"), self.c.crear("", "x"), self.c.crear("")
+        quitado = self.adjuntar(con_adjunto, png())
+        self.c.quitar_adjunto(quitado["id"], True)          # quitado, pero aún recuperable
+        self.assertTrue(self.c.vacias([vacia["id"], espacios["id"], 9999]))
+        for llena in (con_titulo, con_texto, con_adjunto):
+            with self.subTest(llena=llena["id"]):
+                self.assertFalse(self.c.vacias([vacia["id"], llena["id"]]))
+
     def test_vaciar_papelera(self):
         a, b = self.c.crear("A"), self.c.crear("B")
         self.adjuntar(a, png())

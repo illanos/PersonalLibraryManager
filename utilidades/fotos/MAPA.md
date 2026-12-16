@@ -13,7 +13,7 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `catalogo.py` | Catálogo persistente de la biblioteca (SQLite) e informe CSV de cada ejecución | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_catalogo`, `test_fechas`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_similares`, `test_whatsapp` |
 | `certificados.py` | Certificados para servir la galería por HTTPS en la red de casa (`galeria --red --https`) | `descargas` | `panel`, `servidor` | `test_galeria`, `test_panel` |
 | `clasificacion.py` | Clasificación del contenido: WhatsApp, pegatinas, capturas y fotos en movimiento | `media_utils` | `audio`, `fotos`, `fusionar`, `galeria`, `limpieza`, `reorganizar`, `videos` | `test_galeria`, `test_whatsapp` |
-| `cli.py` | Línea de comandos del Exportador: organiza, renombra y optimiza fotos, vídeos y audio, y crea una galería web local | `audio`, `caras`, `fotos`, `fusionar`, `galeria`, `lugares`, `media_utils`, `panel`, `reorganizar`, `servidor`, `takeout`, `videos` | `__main__`, `panel` | `test_audio`, `test_fechas`, `test_fusionar`, `test_lugares_caras`, `test_main`, `test_panel`, `test_skill`, `test_takeout`, `test_videos_hw`, `test_whatsapp` |
+| `cli.py` | Línea de comandos del Exportador: organiza, renombra y optimiza fotos, vídeos y audio, y crea una galería web local | `audio`, `caras`, `fotos`, `fusionar`, `galeria`, `lugares`, `media_utils`, `panel`, `reorganizar`, `servidor`, `tailscale`, `takeout`, `videos` | `__main__`, `panel` | `test_audio`, `test_fechas`, `test_fusionar`, `test_lugares_caras`, `test_main`, `test_panel`, `test_skill`, `test_takeout`, `test_videos_hw`, `test_whatsapp` |
 | `danados.py` | Archivos dañados: vacíos, sin cabecera válida o truncados | `media_utils` | `audio`, `fotos`, `videos` | `test_danados` |
 | `descargas.py` | Descargas únicas de datos opcionales (ciudades, modelos de caras) | — | `caras`, `certificados`, `lugares`, `panel` | — |
 | `fotos.py` | Tratamiento de fotos: fecha de captura, organización Año/Mes y optimización | `catalogo`, `clasificacion`, `danados`, `media_utils`, `metadatos`, `similares` | `cli`, `fusionar`, `limpieza` | `test_danados`, `test_fechas`, `test_fotos`, `test_fusion_metadatos`, `test_fusionar`, `test_galeria`, `test_limpieza`, `test_lugares_caras`, `test_panel`, `test_similares`, `test_takeout`, `test_whatsapp` |
@@ -26,8 +26,9 @@ Paquete `exportador` (`src/exportador/`). Las rutas son relativas a `utilidades/
 | `metadatos.py` | Metadatos de fotos: lectura (para buscar y filtrar) y conservación al exportar | `media_utils` | `fotos`, `fusion_metadatos`, `fusionar`, `galeria`, `takeout` | `test_fotos`, `test_fusion_metadatos`, `test_takeout` |
 | `panel.py` | Panel web local: configurar las opciones, lanzar y seguir el progreso | `certificados`, `cli`, `descargas`, `media_utils`, `servidor` | `cli` | `test_panel` |
 | `reorganizar.py` | Reorganiza una biblioteca ya importada, solo cuando se pide explícitamente | `caras`, `catalogo`, `clasificacion`, `galeria`, `media_utils` | `cli` | `test_whatsapp` |
-| `servidor.py` | Servidor HTTP local de la galería | `caras`, `certificados`, `limpieza`, `media_utils`, `zip_seleccion` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
+| `servidor.py` | Servidor HTTP local de la galería | `caras`, `certificados`, `limpieza`, `media_utils`, `tailscale`, `zip_seleccion` | `cli`, `panel` | `test_galeria`, `test_limpieza`, `test_lugares_caras` |
 | `similares.py` | Fotos casi idénticas: hash perceptual (dHash) y agrupación de parecidas | — | `fotos`, `fusionar`, `galeria`, `limpieza` | `test_fusionar`, `test_similares` |
+| `tailscale.py` | Ver la galería desde fuera de casa con Tailscale (`galeria --servir --tailscale`) | — | `cli`, `servidor` | `test_galeria`, `test_main` |
 | `takeout.py` | Google Fotos (Google Takeout): empareja cada foto y vídeo con su JSON de metadatos | `media_utils`, `metadatos` | `cli` | `test_takeout` |
 | `videos.py` | Tratamiento de vídeos: fecha de grabación, organización Año/Mes y recodificación | `catalogo`, `clasificacion`, `danados`, `media_utils` | `audio`, `cli`, `fusion_metadatos`, `fusionar`, `galeria`, `limpieza` | `test_danados`, `test_fechas`, `test_fusionar`, `test_takeout`, `test_videos`, `test_videos_hw` |
 | `zip_seleccion.py` | ZIP con lo seleccionado en la galería, escrito al vuelo | — | `servidor` | `test_zip_seleccion` |
@@ -271,7 +272,8 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
   - `.guardar_descarga`, `.descarga`, `.anotar_equipo`, `.finish_request`
 - `ligar_local()` — Servidor ligado a `direccion` (127.0.0.1) en el primer puerto libre desde `puerto`
 - `crear_servidor()` — Servidor de la galería de `carpeta` en el primer puerto libre desde `puerto`
-- `servir()`
+- `avisar_tailscale()` — Escribe la dirección de la galería en la tailnet y, si tailscale serve aún no la publica, la orden para publicarla (una vez)
+- `servir()` — Sirve la galería hasta Ctrl+C. `tailscale`: el nombre del equipo en la tailnet (lo averigua la línea de comandos con tailscale.nombre_equipo antes de…
 
 ### `similares.py`
 
@@ -284,6 +286,15 @@ Solo lo público (sin `_` delante), en el orden en que aparece.
 - `agrupar()` — Grupos (listas de claves, con 2 o más) de elementos parecidos entre sí
 - `es_copia()` — ¿Es `h` una copia recomprimida de la mejor (y no otra toma de una ráfaga)?
 - `calidad()` — Clave para elegir la mejor copia: más píxeles, luego con EXIF, luego más bytes
+
+### `tailscale.py`
+
+- `class ErrorTailscale` — Tailscale no está instalado, no responde o no está listo para publicar la galería
+- `ejecutable()` — La ruta de la orden `tailscale` (en Windows no siempre está en el PATH), o None
+- `nombre_equipo()` — El nombre de este equipo en la tailnet (`equipo.tailnet.ts.net`), en minúsculas
+- `puerto_publicado()` — El puerto HTTPS con que `tailscale serve` ya publica 127.0.0.1:`puerto_local` entero (en `/`), o None si no lo publica o no se sabe
+- `orden_publicar()` — La orden que publica la galería en la tailnet (una vez; sigue al reiniciar)
+- `direccion()` — `https://nombre[:puerto]/ruta`, sin el puerto si es el 443
 
 ### `takeout.py`
 
